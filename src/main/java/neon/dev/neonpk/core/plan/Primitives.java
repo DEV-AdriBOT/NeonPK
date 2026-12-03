@@ -1,0 +1,114 @@
+package neon.dev.neonpk.core.plan;
+
+import neon.dev.neonpk.core.config.Flags;
+import neon.dev.neonpk.core.plan.Primitive.Kind;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The move catalogue the search expands, assembled once per run from the flags.
+ *
+ * <p>The yaw offsets are relative to whichever direction the goal is in, so the same
+ * catalogue works regardless of which way the course runs. Jumps come in several flavours
+ * because real parkour does: a straight sprint jump, a diagonal one for extra reach, a
+ * standing jump for stepping up, and a jump that sneaks on the way down so the landing does
+ * not overshoot a one-block pillar.
+ */
+public final class Primitives {
+
+	private static final byte NONE = 0;
+
+	private Primitives() {
+	}
+
+	public static List<Primitive> forFlags(Flags flags) {
+		List<Primitive> out = new ArrayList<>();
+
+		// ---- jumps first: the search tries them in order, and jumps are what makes progress
+		float[] jumpOffsets = flags.objective == Flags.Objective.SPEED
+			? new float[] { 0, -15, 15, -30, 30, -45, 45 }
+			: new float[] { 0, -10, 10, -20, 20, -30, 30, -45, 45 };
+
+		if (flags.allowSprint) {
+			for (float offset : jumpOffsets) {
+				add(out, "sprintjump", (byte) (Primitive.FORWARD | Primitive.SPRINT),
+					(byte) (Primitive.FORWARD | Primitive.SPRINT | Primitive.JUMP_KEY),
+					offset, 0, Kind.JUMP, true);
+				add(out, "sprintjump-fixed", (byte) (Primitive.FORWARD | Primitive.SPRINT),
+					(byte) (Primitive.FORWARD | Primitive.SPRINT | Primitive.JUMP_KEY),
+					offset, 0, Kind.JUMP, false);
+			}
+
+			// Diagonal launches reach marginally further, because a two-key input vector is
+			// scaled to the unit square rather than the unit circle.
+			for (float offset : new float[] { -30, 0, 30 }) {
+				add(out, "sprintjump-left",
+					(byte) (Primitive.FORWARD | Primitive.LEFT | Primitive.SPRINT),
+					(byte) (Primitive.FORWARD | Primitive.LEFT | Primitive.SPRINT | Primitive.JUMP_KEY),
+					offset, 0, Kind.JUMP, true);
+				add(out, "sprintjump-right",
+					(byte) (Primitive.FORWARD | Primitive.RIGHT | Primitive.SPRINT),
+					(byte) (Primitive.FORWARD | Primitive.RIGHT | Primitive.SPRINT | Primitive.JUMP_KEY),
+					offset, 0, Kind.JUMP, true);
+			}
+
+			if (flags.allowSneak) {
+				// Sneaking mid-air kills most of the air control, which is exactly what you
+				// want when landing on a single block.
+				for (float offset : new float[] { -15, 0, 15 }) {
+					add(out, "sprintjump-sneakland",
+						(byte) (Primitive.FORWARD | Primitive.SHIFT),
+						(byte) (Primitive.FORWARD | Primitive.SPRINT | Primitive.JUMP_KEY),
+						offset, 0, Kind.JUMP, true);
+				}
+			}
+		}
+
+		for (float offset : new float[] { 0, -20, 20, -40, 40 }) {
+			add(out, "walkjump", Primitive.FORWARD,
+				(byte) (Primitive.FORWARD | Primitive.JUMP_KEY),
+				offset, 0, Kind.JUMP, true);
+		}
+
+		// Straight up, for stepping onto something a block higher.
+		add(out, "standjump", NONE, Primitive.JUMP_KEY, 0, 0, Kind.JUMP, false);
+		// Backwards hop, occasionally the only way to reposition on a tight ledge.
+		add(out, "backjump", Primitive.BACKWARD,
+			(byte) (Primitive.BACKWARD | Primitive.JUMP_KEY), 0, 0, Kind.JUMP, false);
+
+		// ---- ground movement
+		for (int ticks : new int[] { 1, 2, 4, 8 }) {
+			for (float offset : new float[] { 0, -30, 30, -60, 60, -90, 90 }) {
+				if (flags.allowSprint) {
+					add(out, "sprint", (byte) (Primitive.FORWARD | Primitive.SPRINT), (byte) 0,
+						offset, ticks, Kind.HOLD, true);
+				}
+				add(out, "walk", Primitive.FORWARD, (byte) 0, offset, ticks, Kind.HOLD, true);
+			}
+		}
+
+		if (flags.allowSneak) {
+			for (int ticks : new int[] { 1, 2, 4 }) {
+				for (float offset : new float[] { 0, -30, 30 }) {
+					add(out, "sneak", (byte) (Primitive.FORWARD | Primitive.SHIFT), (byte) 0,
+						offset, ticks, Kind.HOLD, true);
+				}
+			}
+		}
+
+		// Letting go: needed to bleed off speed before a short jump, and to wait out a tick.
+		for (int ticks : new int[] { 1, 2, 4 }) {
+			add(out, "coast", NONE, (byte) 0, 0, ticks, Kind.HOLD, false);
+		}
+
+		return List.copyOf(out);
+	}
+
+	private static void add(List<Primitive> out, String name, byte keys, byte launchKeys,
+	                        float yawOffset, int ticks, Kind kind, boolean trackGoal) {
+		// A HOLD move's first tick is no different from the rest.
+		byte launch = kind == Kind.HOLD ? keys : launchKeys;
+		out.add(new Primitive(name, keys, launch, yawOffset, ticks, kind, trackGoal));
+	}
+}

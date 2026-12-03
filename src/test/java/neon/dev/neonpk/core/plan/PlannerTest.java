@@ -1,0 +1,200 @@
+package neon.dev.neonpk.core.plan;
+
+import neon.dev.neonpk.core.config.Flags;
+import neon.dev.neonpk.core.route.Checkpoint;
+import neon.dev.neonpk.core.sim.BlockGrid;
+import neon.dev.neonpk.core.sim.BlockProps;
+import neon.dev.neonpk.core.sim.PlayerSim;
+import neon.dev.neonpk.core.sim.PlayerState;
+import neon.dev.neonpk.core.sim.SimInput;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Courses the planner has to solve, and ones it has to refuse.
+ *
+ * <p>Every plan is replayed through a fresh simulator and checked to actually arrive, so
+ * these also guard against the planner and the executor drifting apart.
+ */
+class PlannerTest {
+
+	/** Single blocks in a line with {@code gap} empty blocks between them. */
+	private static Course pillars(int count, int gap, int rise) {
+		BlockGrid.Builder builder = BlockGrid.builder(-40, 40, -40, 120, 60, 160);
+		List<Checkpoint> checkpoints = new ArrayList<>();
+		int z = 0;
+		int y = 63;
+		builder.set(0, y, 0, "stone", () -> BlockProps.STONE);
+		for (int i = 0; i < count; i++) {
+			z += gap + 1;
+			y += rise;
+			int blockY = y;
+			int blockZ = z;
+			builder.set(0, blockY, blockZ, "stone", () -> BlockProps.STONE);
+			checkpoints.add(Checkpoint.of(0, blockY, blockZ));
+		}
+		return new Course(builder.build(), checkpoints, PlayerState.at(0.5, 64.0, 0.5, 0f));
+	}
+
+	private record Course(BlockGrid grid, List<Checkpoint> checkpoints, PlayerState start) {
+	}
+
+	private static Plan solve(Course course, Flags flags) {
+		Planner planner = new Planner(new PlayerSim(course.grid()), flags, new GeometricGuide());
+		return planner.plan(course.start(), course.checkpoints());
+	}
+
+	private static Flags fastFlags() {
+		Flags flags = new Flags();
+		flags.useNn = false;
+		// Keep the suite quick: every course here is solved in a handful of nodes.
+		flags.timeBudgetMs = 3000;
+		return flags;
+	}
+
+	/** Replays the plan in a fresh simulator and asserts it ends on the last checkpoint. */
+	private static void assertReplayArrives(Course course, Plan plan) {
+		assertTrue(plan.ok(), () -> "expected a route, got: " + plan.summary());
+
+		PlayerSim sim = new PlayerSim(course.grid());
+		PlayerState state = course.start().copy();
+		for (SimInput input : plan.inputs()) {
+			sim.tick(state, input);
+		}
+
+		Checkpoint last = course.checkpoints().get(course.checkpoints().size() - 1);
+		assertTrue(last.isReachedBy(state.x, state.y, state.z, state.onGround),
+			() -> "replaying the plan did not arrive at " + last + ", ended at " + state);
+		assertFalse(state.hazard, "the replay walked into a hazard");
+
+		// The plan's own recorded states must match the replay, or the executor's drift
+		// detection would be comparing against fiction.
+		PlayerState predicted = plan.stateAt(plan.ticks() - 1);
+		assertEquals(predicted.x, state.x, 1.0E-9, "plan state x");
+		assertEquals(predicted.y, state.y, 1.0E-9, "plan state y");
+		assertEquals(predicted.z, state.z, 1.0E-9, "plan state z");
+	}
+
+	@Test
+	@DisplayName("hops a line of pillars with 2-block gaps")
+	void twoBlockGaps() {
+		Course course = pillars(6, 2, 0);
+		Plan plan = solve(course, fastFlags());
+		assertReplayArrives(course, plan);
+		assertEquals(6, plan.checkpointTicks().length);
+	}
+
+	@Test
+	@DisplayName("hops a line of pillars with 3-block gaps, the standard sprint jump")
+	void threeBlockGaps() {
+		Course course = pillars(5, 3, 0);
+		Plan plan = solve(course, fastFlags());
+		assertReplayArrives(course, plan);
+	}
+
+	@Test
+	@DisplayName("climbs a staircase of pillars")
+	void climbsUp() {
+		Course course = pillars(5, 1, 1);
+		Plan plan = solve(course, fastFlags());
+		assertReplayArrives(course, plan);
+	}
+
+	@Test
+	@DisplayName("descends a staircase of pillars without taking damage")
+	void descends() {
+		Course course = pillars(5, 2, -1);
+		Plan plan = solve(course, fastFlags());
+		assertReplayArrives(course, plan);
+
+		PlayerState end = plan.stateAt(plan.ticks() - 1);
+		assertEquals(0.0, end.damage, "a 1-block drop must not hurt");
+	}
+
+	@Test
+	@DisplayName("refuses a gap nothing can clear")
+	void refusesTheImpossible() {
+		Course course = pillars(2, 6, 0);
+		Flags flags = fastFlags();
+		flags.timeBudgetMs = 1500;
+
+		Plan plan = solve(course, flags);
+
+		assertFalse(plan.ok(), "a 6-block gap is not jumpable");
+		assertEquals(0, plan.stats().failedLeg(), "should fail on the first leg");
+		assertTrue(plan.stats().message().contains("checkpoint 1"),
+			() -> "the message should say which checkpoint: " + plan.stats().message());
+	}
+
+	@Test
+	@DisplayName("a long drop is refused by default and allowed by --no-fall")
+	void bigDropNeedsTheFlag() {
+		BlockGrid.Builder builder = BlockGrid.builder(-40, 40, -40, 120, 60, 120);
+		for (int x = -2; x <= 2; x++) {
+			for (int z = -2; z <= 2; z++) {
+				builder.set(x, 63, z, "stone", () -> BlockProps.STONE);
+			}
+		}
+		for (int x = -2; x <= 2; x++) {
+			for (int z = 8; z <= 12; z++) {
+				builder.set(x, 51, z, "stone", () -> BlockProps.STONE);
+			}
+		}
+		Course course = new Course(builder.build(), List.of(Checkpoint.of(0, 51, 10)),
+			PlayerState.at(0.5, 64.0, -1.5, 0f));
+
+		Flags careful = fastFlags();
+		careful.timeBudgetMs = 1500;
+		assertFalse(solve(course, careful).ok(), "a 12-block drop hurts, so it must be refused");
+
+		Flags reckless = fastFlags();
+		reckless.noFallDamage = true;
+		Plan plan = solve(course, reckless);
+		assertReplayArrives(course, plan);
+		assertTrue(plan.stateAt(plan.ticks() - 1).damage > 0,
+			"the route is only available because damage is allowed");
+	}
+
+	@Test
+	@DisplayName("--no-sprint is respected, and makes long gaps unreachable")
+	void respectsNoSprint() {
+		Course course = pillars(3, 3, 0);
+
+		Flags noSprint = fastFlags();
+		noSprint.allowSprint = false;
+		noSprint.timeBudgetMs = 1500;
+		Plan plan = solve(course, noSprint);
+
+		assertFalse(plan.ok(), "a 3-block gap needs a sprint jump");
+
+		// And none of the moves offered to the search used sprint.
+		Planner planner = new Planner(new PlayerSim(course.grid()), noSprint, new GeometricGuide());
+		assertTrue(planner.primitives().stream().noneMatch(Primitive::usesSprint),
+			"no move should sprint when --no-sprint is set");
+	}
+
+	@Test
+	@DisplayName("the plan carries momentum through checkpoints instead of stopping at each")
+	void keepsMomentum() {
+		Course course = pillars(5, 2, 0);
+		Plan plan = solve(course, fastFlags());
+		assertTrue(plan.ok());
+
+		// Sample the speed when passing the middle checkpoints: a bot that halted at every
+		// checkpoint would be near zero at each one.
+		int[] ticks = plan.checkpointTicks();
+		double slowest = Double.MAX_VALUE;
+		for (int i = 1; i < ticks.length - 1; i++) {
+			slowest = Math.min(slowest, plan.stateAt(ticks[i] - 1).horizontalSpeed());
+		}
+		assertTrue(slowest > 0.05,
+			"should still be moving at intermediate checkpoints, slowest was " + slowest);
+	}
+}
