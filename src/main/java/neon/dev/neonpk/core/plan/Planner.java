@@ -94,6 +94,11 @@ public final class Planner {
 		cancelled = true;
 	}
 
+	/** Whether this search was stopped rather than finishing on its own. */
+	public boolean wasCancelled() {
+		return cancelled;
+	}
+
 	public List<Primitive> primitives() {
 		return primitives;
 	}
@@ -304,9 +309,15 @@ public final class Planner {
 			}
 			boolean outOfTime = (expanded & 0x3FF) == 0 && System.nanoTime() > deadline;
 			if (expanded >= flags.nodeBudget || outOfTime) {
-				leg.failure = String.format("%s, got within %.1f blocks (%s)",
+				// Say plainly that this is a budget, not a verdict: a route reported as
+				// impossible when the search merely gave up is worse than no answer.
+				leg.failure = String.format(
+					"%s after %,d nodes, got within %.1f blocks (%s) - this is a budget "
+						+ "limit, not proof it cannot be done; try %s",
 					outOfTime ? "ran out of time" : "ran out of search budget",
-					Math.sqrt(closestDistance), describe(closestNode));
+					expanded, Math.sqrt(closestDistance), describe(closestNode),
+					outOfTime ? "%pk set time " + (flags.timeBudgetMs * 3)
+						: "%pk set budget " + (flags.nodeBudget * 3));
 				leg.nodes = expanded;
 				return leg;
 			}

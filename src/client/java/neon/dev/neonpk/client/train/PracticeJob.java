@@ -206,9 +206,12 @@ public final class PracticeJob {
 		// taking the camera off it.
 		minecraft.options.setCameraType(CameraType.THIRD_PERSON_BACK);
 
-		Chat.good(String.format("practice started: %d checkpoints, floor at y=%.1f, %d search threads",
-			checkpoints.size(), floorY, SEARCH_THREADS));
-		Chat.line("it will keep going until %pk train stop, %pk stop or F10");
+		Chat.good(String.format("practice started: %d checkpoints, floor at y=%.1f",
+			checkpoints.size(), floorY));
+		Chat.line("it uses YOUR character - no bots are spawned - teleporting you back to the");
+		Chat.line("start after each failed attempt, in survival so the physics is real");
+		Chat.line("it never stops on its own: end it with %pk train stop, %pk stop or F10");
+		Chat.line("every landed route is saved as it happens, so stopping loses nothing");
 
 		for (int i = 0; i < SEARCH_THREADS; i++) {
 			searchPool.submit(this::searchLoop);

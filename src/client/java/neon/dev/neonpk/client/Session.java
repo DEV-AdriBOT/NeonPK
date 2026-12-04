@@ -10,6 +10,7 @@ import neon.dev.neonpk.core.lib.ManeuverLibrary;
 import neon.dev.neonpk.core.plan.GeometricGuide;
 import neon.dev.neonpk.core.plan.Plan;
 import neon.dev.neonpk.core.plan.Planner;
+import neon.dev.neonpk.core.plan.Variants;
 import neon.dev.neonpk.core.route.Checkpoint;
 import neon.dev.neonpk.core.route.Route;
 import neon.dev.neonpk.core.sim.BlockGrid;
@@ -23,6 +24,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -360,12 +362,20 @@ public final class Session {
 
 		Flags runFlags = flags.copy();
 		List<Checkpoint> legs = List.copyOf(checkpoints);
-		Planner planner = new Planner(new PlayerSim(grid), runFlags, new GeometricGuide(),
-			library());
+
+		// Several search settings at once, because one is demonstrably not enough: practice
+		// sweeps them and lands jumps that a single default search then calls unreachable.
+		List<Flags> variants = Variants.of(runFlags);
+		ManeuverLibrary knownMoves = library();
+		List<Planner> planners = new ArrayList<>(variants.size());
+		for (Flags variant : variants) {
+			planners.add(new Planner(new PlayerSim(grid), variant, new GeometricGuide(),
+				knownMoves));
+		}
 
 		pendingPlan = null;
 		planError = null;
-		activePlanner = planner;
+		activePlanner = planners.get(0);
 		phase = Phase.PLANNING;
 
 		// A long course is many seconds of search, and silence reads as a hang.
@@ -377,8 +387,26 @@ public final class Session {
 		}
 
 		planThread = new Thread(() -> {
+			Plan best = null;
 			try {
-				pendingPlan = planner.plan(start, legs);
+				for (int i = 0; i < planners.size(); i++) {
+					Planner planner = planners.get(i);
+					activePlanner = planner;
+					Plan attempt = planner.plan(start, legs);
+					if (attempt.ok()) {
+						pendingPlan = attempt;
+						return;
+					}
+					// Keep the attempt that got furthest, so the failure message is the most
+					// informative one rather than merely the last.
+					if (best == null || attempt.stats().failedLeg() > best.stats().failedLeg()) {
+						best = attempt;
+					}
+					if (planner.wasCancelled()) {
+						break;
+					}
+				}
+				pendingPlan = best;
 			} catch (Throwable t) {
 				planError = t.getClass().getSimpleName() + ": " + t.getMessage();
 			}
@@ -450,6 +478,9 @@ public final class Session {
 		trainingStart = null;
 		if (PracticeJob.isRunning()) {
 			PracticeJob.stop();
+			// Practice has just written manoeuvres; a later run must see them whether it
+			// was stopped with the command, with C, or with F10.
+			forgetLibrary();
 		}
 		if (executor != null) {
 			executor.release();
