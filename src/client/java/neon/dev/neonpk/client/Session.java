@@ -4,6 +4,7 @@ import neon.dev.neonpk.client.capture.WorldCapture;
 import neon.dev.neonpk.client.exec.Executor;
 import neon.dev.neonpk.client.freecam.Freecam;
 import neon.dev.neonpk.client.render.RouteRenderer;
+import neon.dev.neonpk.client.train.TrainingJob;
 import neon.dev.neonpk.core.agent.Mlp;
 import neon.dev.neonpk.core.agent.NnGuide;
 import neon.dev.neonpk.core.config.Flags;
@@ -53,6 +54,8 @@ public final class Session {
 	private final Route route = new Route();
 	private Flags flags = new Flags();
 	private Phase phase = Phase.IDLE;
+	private List<String> trainingArguments;
+	private PlayerState trainingStart;
 
 	private Mlp network;
 	private boolean networkLoadAttempted;
@@ -134,15 +137,36 @@ public final class Session {
 	// ------------------------------------------------------------- marking
 
 	public void beginMarking(Flags flags) {
+		beginMarking(flags, null);
+	}
+
+	public void beginTrainingMarking(Flags flags, List<String> arguments) {
+		beginMarking(flags, List.copyOf(arguments));
+	}
+
+	private void beginMarking(Flags flags, List<String> trainingArguments) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.player == null || minecraft.level == null) {
 			Chat.error("join a world first");
 			return;
 		}
-		if (phase == Phase.RUNNING || phase == Phase.PLANNING) {
+		if (phase != Phase.IDLE || TrainingJob.isRunning()) {
 			Chat.warn("already busy; %pk stop first");
 			return;
 		}
+		if (trainingArguments != null) {
+			var player = minecraft.player;
+			if (!player.onGround() || player.getAbilities().flying || player.isPassenger()
+				|| player.getDeltaMovement().horizontalDistanceSqr() > 0.0001) {
+				Chat.error("stand still on the starting block, not flying, then %pk train");
+				return;
+			}
+			trainingStart = PlayerState.at(player.getX(), player.getY(), player.getZ(), player.getYRot());
+			trainingStart.vy = player.getDeltaMovement().y;
+		} else {
+			trainingStart = null;
+		}
+		this.trainingArguments = trainingArguments;
 
 		this.flags = flags;
 		route.clear();
@@ -150,7 +174,9 @@ public final class Session {
 		phase = Phase.MARKING;
 		Freecam.enable();
 
-		Chat.good("freecam on. left click marks a checkpoint, right click marks the finish and runs.");
+		Chat.good(trainingArguments == null
+			? "RUN: freecam on. left click = checkpoint, right click = finish and run."
+			: "TRAIN: freecam on. left click = checkpoint, right click = finish and TRAIN (no execution).");
 		Chat.line("%pk undo removes the last one, %pk stop cancels");
 		warnAboutSettings(minecraft);
 	}
@@ -201,15 +227,29 @@ public final class Session {
 			return false;
 		}
 		// The block being right-clicked is the finish line, so it becomes the last checkpoint.
+		int previousSize = route.size();
 		onMarkClick();
-		if (route.isEmpty()) {
+		if (route.size() == previousSize) {
 			Chat.warn("aim at the block to finish on");
 			return true;
 		}
 
-		Chat.good("finish marked, " + route.size() + " checkpoints. planning...");
 		Freecam.disable();
-		startPlanning();
+		if (trainingArguments != null) {
+			List<String> arguments = trainingArguments;
+			PlayerState start = trainingStart;
+			trainingArguments = null;
+			trainingStart = null;
+			phase = Phase.IDLE;
+			try {
+				TrainingJob.start(arguments, start);
+			} catch (RuntimeException e) {
+				Chat.error("could not start training: " + e.getMessage());
+			}
+		} else {
+			Chat.good("finish marked, " + route.size() + " checkpoints. planning...");
+			startPlanning();
+		}
 		return true;
 	}
 
@@ -226,6 +266,10 @@ public final class Session {
 
 	/** Captures the world and kicks off the search on a worker thread. */
 	public void startPlanning() {
+		if (TrainingJob.isRunning()) {
+			Chat.warn("wait for training to finish, or %pk train stop");
+			return;
+		}
 		// A fresh run gets a fresh retry budget; a retry keeps counting down.
 		retriesLeft = flags.retries;
 		startPlanning(List.copyOf(route.checkpoints()));
@@ -323,6 +367,11 @@ public final class Session {
 	}
 
 	public void stop(String reason) {
+		trainingArguments = null;
+		trainingStart = null;
+		if (TrainingJob.isRunning()) {
+			TrainingJob.stop();
+		}
 		if (executor != null) {
 			executor.release();
 			executor = null;
@@ -413,6 +462,13 @@ public final class Session {
 	}
 
 	public void onRenderTick(Minecraft minecraft) {
+		if (phase == Phase.MARKING) {
+			Chat.overlay((trainingArguments == null ? "NeonPK RUN" : "NeonPK TRAIN")
+				+ " | left: checkpoint | right: "
+				+ (trainingArguments == null ? "run" : "train") + " | " + route.size() + " checkpoints");
+		} else if (TrainingJob.isRunning()) {
+			Chat.overlay("NeonPK TRAIN | " + TrainingJob.describe());
+		}
 		if (route.isEmpty() && plan == null) {
 			return;
 		}

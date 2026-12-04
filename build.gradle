@@ -73,6 +73,38 @@ jar {
 	}
 }
 
+// Explicit export: a normal build never silently packages local experimental weights.
+// Gradle runClient (including IntelliJ's Minecraft Client configuration) uses run/config.
+def trainedWeights = layout.projectDirectory.file(
+	providers.gradleProperty("neonpkWeights").getOrElse("run/config/neonpk/weights.bin"))
+
+tasks.register("exportTrainedJar", Jar) {
+	group = "build"
+	description = "Export the mod with the weights trained in the development client."
+	dependsOn tasks.named("jar"), tasks.named("test")
+	archiveClassifier = "trained"
+	destinationDirectory = layout.buildDirectory.dir("libs")
+	inputs.file(trainedWeights).optional()
+	from(tasks.named("jar", Jar).flatMap { it.archiveFile }.map { zipTree(it) }) {
+		exclude "assets/neonpk/weights.bin"
+	}
+	from(trainedWeights) {
+		into "assets/neonpk"
+		rename { "weights.bin" }
+	}
+	doFirst {
+		def file = trainedWeights.asFile
+		if (!file.isFile()) {
+			throw new GradleException("No trained model at ${file}. Finish %pk train in the development client first.")
+		}
+		file.withDataInputStream { stream ->
+			if (stream.readInt() != 0x4E504B31) {
+				throw new GradleException("Not a NeonPK weights file: ${file}")
+			}
+		}
+	}
+}
+
 // configure the maven publication
 publishing {
 	publications {

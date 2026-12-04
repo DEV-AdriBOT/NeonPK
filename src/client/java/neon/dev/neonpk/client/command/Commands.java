@@ -172,10 +172,10 @@ public final class Commands {
 					if (TrainingJob.isRunning()) {
 						TrainingJob.stop();
 					} else {
-						Chat.info("training is not running");
+						session.stop("training selection cancelled");
 					}
 				} else {
-					TrainingJob.start(arguments);
+					TrainingJob.selectCourse(arguments);
 				}
 			}
 
@@ -232,6 +232,8 @@ public final class Commands {
 		Chat.line("%pk flags           show the current flags");
 		Chat.line("%pk set <flag> <v>  change one flag");
 		Chat.line("%pk train [--iters n] [--pop n] [--courses n]");
+		Chat.line("  opens freecam: mark the course, right click starts training instead of running");
+		Chat.line("  --generated skips selection and trains on random courses");
 		Chat.line("%pk verify [ticks]   record yourself and check the simulator against the game");
 		Chat.line("%pk status");
 		Chat.info("flags:");

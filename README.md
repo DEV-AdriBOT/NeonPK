@@ -21,7 +21,8 @@ y una búsqueda encima que descubre los saltos por sí sola.
 %pk save <n> / load <n> / routes guardar y recuperar rutas
 %pk flags                        ver las flags actuales
 %pk set <flag> <valor>           cambiar una
-%pk train [--iters n] [--pop n]  entrenar la red (en segundo plano)
+%pk train [--iters n] [--pop n]  abrir freecam y marcar un circuito para entrenar
+%pk train --generated           entrenar con circuitos generados (opcional)
 %pk verify [ticks]               comprobar el simulador contra el juego real
 %pk status
 %pk help
@@ -86,13 +87,37 @@ en el simulador. Si la desviación no es ~0, el plan no es fiable y te lo dice.
 
 ### Lo que la red hace y lo que no
 
+#### Entrenar en tus propios circuitos o en un salto que falla
+
+1. Abre tu mundo y ponte quieto en el bloque de salida, sin volar.
+2. `%pk train --iters 30 --pop 24`: abre **la misma freecam** que `%pk start`, en modo
+   **TRAIN**. La salida queda guardada automáticamente antes de mover la cámara.
+3. Marca checkpoints con click izquierdo. Click derecho marca la meta y **empieza a
+   entrenar**, no a ejecutar el parkour. No hace falta `--dry` ni otro comando.
+4. El entrenamiento captura los bloques reales y hace los intentos en el simulador, sin
+   mover al personaje. Continúa desde los pesos anteriores si existen y muestra el progreso.
+5. Al acabar compara checkpoints alcanzados, ticks y nodos de búsqueda antes/después en
+   simulación. Esto no sustituye una prueba dentro del juego.
+6. `%pk run --dry=false` para probarlo; `%pk train stop` o `%pk stop` para detenerlo.
+
+Para aislar un salto basta con marcar su aterrizaje como meta. Puedes guardar sus checkpoints
+con `%pk save salto` y recuperarlos con `%pk load salto` para ejecutarlo en ese mismo mundo.
+`%pk train` abre una selección nueva; los bloques se capturan al confirmar la meta, así que
+puedes modificar el salto y repetir.
+
+Esto entrena por intentos simulados; **no graba ni imita una demostración tuya**.
+Tampoco garantiza resolver cualquier salto: la red ordena los movimientos que el solver
+ya sabe explorar. Una física incorrecta o una maniobra ausente no se arreglan cambiando pesos.
+Entrenar solo en un salto puede empeorar otros circuitos: conservar el mejor candidato
+del entrenamiento actual no garantiza conservar el rendimiento en mapas anteriores.
+
 La red **solo ordena** la búsqueda: escala la heurística (como máximo ±50%) y ajusta qué
 movimiento se prueba antes (±4 ticks). **Nunca decide qué es posible** — un movimiento solo se
 acepta si el simulador dice que funciona. Una red mal entrenada hace la búsqueda más lenta,
 jamás incorrecta.
 
-**Estado honesto del entrenamiento:** el bucle funciona de punta a punta (CEM multihilo, cursos
-generados, pesos guardados en `config/neonpk/weights.bin`), pero en los circuitos generados la
+**Estado honesto del entrenamiento:** el bucle acepta tu circuito capturado o cursos
+generados, con CEM multihilo y pesos guardados en `config/neonpk/weights.bin`. En los circuitos generados la
 heurística geométrica ya resuelve casi todo en menos de 10 nodos, así que la mejora medida de la
 red está a nivel de ruido (+0.1 a +2.8 puntos sobre la base). Dicho de otra forma: la
 infraestructura entrenable está hecha y es real, pero todavía no he demostrado que la red aporte
@@ -113,9 +138,38 @@ entrenados el mod usa la heurística geométrica automáticamente.
 
 ## Compilar y probar
 
+### Entrenar en IntelliJ y usar lo aprendido en tu instancia normal
+
+1. Ejecuta **Minecraft Client** desde las configuraciones de IntelliJ, o la tarea Gradle
+   `runClient`. El directorio del juego de desarrollo es `run/`.
+2. Copia tus mundos a `run/saves/` y abre uno en ese cliente.
+3. Ponte en la salida y usa `%pk train`: misma freecam, mismos checkpoints; click derecho
+   confirma la meta y comienza el entrenamiento. Espera el mensaje de pesos guardados.
+4. En IntelliJ ejecuta la tarea Gradle **exportTrainedJar**, o:
+
+   ```sh
+   ./gradlew exportTrainedJar
+   ```
+
+5. El resultado es `build/libs/neonpk-1.0.0-trained.jar`. Cópialo al directorio `mods/` de tu
+   instancia normal, **en lugar del otro JAR de NeonPK**, con Fabric y Fabric API para MC 26.2.
+   No necesitas trasladar los mundos de entrenamiento ni la carpeta de configuración.
+
+El JAR incluye los pesos de `run/config/neonpk/weights.bin` en `assets/neonpk/weights.bin`.
+Si tu instancia ya tiene `config/neonpk/weights.bin`, ese modelo local tiene prioridad:
+renómbralo o haz una copia fuera de esa ruta si quieres usar el modelo incluido en el JAR.
+Al seguir entrenando, los nuevos pesos se guardan en la instancia, sin modificar el JAR.
+
+`build` sigue produciendo un JAR normal sin pesos. La exportación es explícita y falla si
+todavía no hay modelo guardado; no inventa un modelo entrenado. Para usar pesos de otro lugar:
+
+```sh
+./gradlew exportTrainedJar -PneonpkWeights=/ruta/a/weights.bin
+```
+
 ```sh
 ./gradlew build     # jar en build/libs
-./gradlew test      # 19 tests del simulador y el planificador
+./gradlew test      # tests del simulador, planificador y entrenamiento
 ./gradlew runClient
 ```
 

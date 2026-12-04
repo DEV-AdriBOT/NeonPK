@@ -9,6 +9,7 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -91,14 +92,24 @@ public final class Storage {
 		}
 	}
 
-	/** Loads the trained network, or returns null if there is none saved yet. */
+	/**
+	 * Instance-local weights override the model shipped in a trained JAR. A new installation
+	 * can use the bundled model without copying a config directory or any training worlds.
+	 */
 	public static Mlp loadWeights() throws IOException {
 		Path path = weightsFile();
-		if (!Files.exists(path)) {
+		if (Files.exists(path)) {
+			try (DataInputStream in = new DataInputStream(
+				new BufferedInputStream(Files.newInputStream(path)))) {
+				return Mlp.read(in);
+			}
+		}
+		InputStream bundled = Storage.class.getResourceAsStream("/assets/neonpk/weights.bin");
+		if (bundled == null) {
 			return null;
 		}
 		try (DataInputStream in = new DataInputStream(
-			new BufferedInputStream(Files.newInputStream(path)))) {
+			new BufferedInputStream(bundled))) {
 			return Mlp.read(in);
 		}
 	}

@@ -96,6 +96,19 @@ public final class Trainer {
 	 * cancelled before any generation finished.
 	 */
 	public Mlp train(Mlp initial, Settings settings, Flags flags, Consumer<Progress> onProgress) {
+		return train(initial, settings, flags, onProgress, null);
+	}
+
+	/**
+	 * Trains on captured user courses when supplied; null selects procedural generation.
+	 * Every candidate faces the identical snapshot, never the live Minecraft world.
+	 */
+	public Mlp train(Mlp initial, Settings settings, Flags flags, Consumer<Progress> onProgress,
+	                 List<TrainingCourse> userCourses) {
+		if (userCourses != null && userCourses.isEmpty()) {
+			throw new IllegalArgumentException("mark a course before training");
+		}
+		List<TrainingCourse> captured = userCourses == null ? null : List.copyOf(userCourses);
 		Random random = new Random(settings.seed());
 		int parameterCount = initial.parameterCount();
 
@@ -116,13 +129,20 @@ public final class Trainer {
 				// A fresh batch each generation, but the same batch for every candidate in
 				// it: otherwise the "best" candidate is just the one that got easy courses.
 				long batchSeed = settings.seed() + iteration * 7919L;
-				List<TrainingCourse> courses = CourseGenerator.batch(batchSeed, settings.courses());
+				List<TrainingCourse> courses = captured == null
+					? CourseGenerator.batch(batchSeed, settings.courses()) : captured;
 
 				List<double[]> candidates = new ArrayList<>(settings.population());
 				for (int i = 0; i < settings.population(); i++) {
 					double[] candidate = new double[parameterCount];
-					for (int p = 0; p < parameterCount; p++) {
-						candidate[p] = mean[p] + random.nextGaussian() * sigma[p];
+					if (i == 0) {
+						// Re-evaluate the incumbent on this exact batch. Keeping it in the
+						// population means training cannot throw away the working guide.
+						best.readParameters(candidate);
+					} else {
+						for (int p = 0; p < parameterCount; p++) {
+							candidate[p] = mean[p] + random.nextGaussian() * sigma[p];
+						}
 					}
 					candidates.add(candidate);
 				}
@@ -184,7 +204,7 @@ public final class Trainer {
 				// Comparing raw scores across generations would just pick whichever
 				// generation happened to draw the easiest courses.
 				double advantage = topScore - baseline;
-				if (advantage > bestScore) {
+				if (captured != null || advantage > bestScore) {
 					bestScore = advantage;
 					best = new Mlp(layerSizes);
 					best.writeParameters(candidates.get(order[0]));
