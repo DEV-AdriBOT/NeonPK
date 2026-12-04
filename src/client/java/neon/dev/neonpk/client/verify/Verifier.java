@@ -29,6 +29,48 @@ public final class Verifier {
 
 	private record Sample(double x, double y, double z, double vx, double vy, double vz,
 	                      boolean onGround, boolean sprinting, boolean crouching, SimInput input) {
+
+		/** Copies the recorded state into a simulator state, for the single-step check. */
+		PlayerState toState() {
+			PlayerState state = new PlayerState();
+			state.x = x;
+			state.y = y;
+			state.z = z;
+			state.vx = vx;
+			state.vy = vy;
+			state.vz = vz;
+			state.onGround = onGround;
+			state.sprinting = sprinting;
+			state.crouching = crouching;
+			state.yaw = input.yaw();
+			return state;
+		}
+
+		double horizontalSpeed() {
+			return Math.sqrt(vx * vx + vz * vz);
+		}
+
+		String keys() {
+			StringBuilder out = new StringBuilder();
+			if (input.forward()) out.append('W');
+			if (input.backward()) out.append('S');
+			if (input.left()) out.append('A');
+			if (input.right()) out.append('D');
+			if (input.jump()) out.append("+jump");
+			if (input.shift()) out.append("+sneak");
+			if (input.sprint()) out.append("+sprintkey");
+			return out.isEmpty() ? "none" : out.toString();
+		}
+	}
+
+	/** One tick where the simulator and the game disagreed, with enough context to fix it. */
+	private record Divergence(int tick, double error, double velocityError, String blockBelow,
+	                          Sample before) implements Comparable<Divergence> {
+
+		@Override
+		public int compareTo(Divergence other) {
+			return Double.compare(other.error, error);
+		}
 	}
 
 	private static boolean recording;
@@ -166,17 +208,98 @@ public final class Verifier {
 
 		Chat.info(String.format("replayed %d ticks: worst drift %.6f blocks at tick %d (vertical %.6f)",
 			samples.size() - 1, worst, worstTick, worstVertical));
+
+		singleStepReport(sim, grid);
+
 		if (worst < SUSPICIOUS_DRIFT) {
 			Chat.good("the simulator matches the game");
 		} else {
-			Chat.warn("they disagree from tick " + divergedAt
-				+ "; plans will not be reliable until that is fixed");
-			Sample sample = samples.get(worstTick);
-			Chat.line(String.format("game: %.4f %.4f %.4f", sample.x, sample.y, sample.z));
-			Chat.line(String.format("sim:  replay ended at %.4f %.4f %.4f", state.x, state.y, state.z));
-			Chat.line("most likely causes: auto-jump, a status effect, or a server correcting you");
+			Chat.warn("free-running replay diverges from tick " + divergedAt);
 		}
 
 		samples.clear();
+	}
+
+	/**
+	 * Re-runs every tick from the <i>recorded</i> state instead of the simulated one.
+	 *
+	 * <p>The free-running replay above answers "does a long plan hold together", which is the
+	 * number that matters, but it is useless for finding a bug: one bad tick poisons every
+	 * tick after it, so the worst drift is always at the end and always points at the wrong
+	 * place. Feeding the real state back in each tick isolates the error to the tick that
+	 * actually caused it, and reports what the player was doing at the time — which block was
+	 * underfoot, whether they were sprinting, which keys were down. That is usually enough to
+	 * name the missing piece of physics outright.
+	 */
+	private static void singleStepReport(PlayerSim sim, BlockGrid grid) {
+		List<Divergence> worst = new ArrayList<>();
+		double total = 0.0;
+		int counted = 0;
+
+		for (int i = 0; i + 1 < samples.size(); i++) {
+			Sample before = samples.get(i);
+			Sample after = samples.get(i + 1);
+
+			PlayerState state = before.toState();
+			sim.tick(state, after.input());
+
+			double dx = state.x - after.x();
+			double dy = state.y - after.y();
+			double dz = state.z - after.z();
+			double error = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+			double dvx = state.vx - after.vx();
+			double dvy = state.vy - after.vy();
+			double dvz = state.vz - after.vz();
+			double velocityError = Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz);
+
+			total += error;
+			counted++;
+			worst.add(new Divergence(i + 1, error, velocityError, blockBelow(grid, before), before));
+		}
+
+		if (counted == 0) {
+			return;
+		}
+
+		java.util.Collections.sort(worst);
+		double mean = total / counted;
+		Chat.info(String.format("single-tick error: mean %.6f, worst %.6f blocks",
+			mean, worst.get(0).error()));
+
+		if (worst.get(0).error() < 1.0E-4) {
+			Chat.good("every individual tick matches; the drift above is just accumulation");
+			return;
+		}
+
+		Chat.warn("the ticks that actually disagree:");
+		int shown = 0;
+		for (Divergence d : worst) {
+			if (d.error() < 1.0E-4 || shown >= 6) {
+				break;
+			}
+			shown++;
+			Sample s = d.before();
+			Chat.line(String.format("tick %d: off by %.5f (v %.5f) on %s, %s%s, speed %.4f, keys %s",
+				d.tick(), d.error(), d.velocityError(), d.blockBelow(),
+				s.onGround() ? "ground" : "air",
+				s.sprinting() ? " sprinting" : "",
+				s.horizontalSpeed(), s.keys()));
+		}
+	}
+
+	/** The block the movement code reads friction from: {@code getOnPos(0.500001f)}. */
+	private static String blockBelow(BlockGrid grid, Sample sample) {
+		int x = (int) Math.floor(sample.x());
+		int y = (int) Math.floor(sample.y() - 0.500001);
+		int z = (int) Math.floor(sample.z());
+		String name = grid.at(x, y, z).name();
+		// BlockProps carries Block.toString(), which is "Block{minecraft:packed_ice}".
+		int open = name.indexOf('{');
+		int close = name.lastIndexOf('}');
+		if (open >= 0 && close > open) {
+			name = name.substring(open + 1, close);
+		}
+		return name.replace("minecraft:", "");
 	}
 }
