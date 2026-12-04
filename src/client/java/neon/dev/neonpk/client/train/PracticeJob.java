@@ -93,6 +93,18 @@ public final class PracticeJob {
 	private final BlockingQueue<Candidate> ready = new ArrayBlockingQueue<>(CANDIDATE_QUEUE);
 	private volatile boolean stopping;
 
+	/**
+	 * Things the search threads want to say. Chat has to happen on the main thread, and a
+	 * silent search is indistinguishable from a hung one — which is exactly how this looked
+	 * the first time it was run on a real 28-checkpoint course.
+	 */
+	private final java.util.concurrent.ConcurrentLinkedQueue<String> messages =
+		new java.util.concurrent.ConcurrentLinkedQueue<>();
+	/** Ticks between progress lines while nothing else is happening. */
+	private static final int HEARTBEAT_TICKS = 100;
+	private int sinceHeartbeat;
+	private int searchesFailed;
+
 	private Stage stage = Stage.SEARCHING;
 	private int settleTicks;
 	private Candidate current;
@@ -306,9 +318,17 @@ public final class PracticeJob {
 		Planner planner = new Planner(new PlayerSim(grid), flags, new GeometricGuide(), library);
 		Plan plan = planner.plan(from, legs);
 		if (!plan.ok()) {
-			lastFailure = "no route found: " + plan.stats().message();
+			lastFailure = plan.stats().message();
+			// Only the first few, then the heartbeat carries the news: four threads failing
+			// in a loop would otherwise bury the chat.
+			if (searchesFailed++ < 3) {
+				messages.add("no route yet - " + lastFailure);
+			}
 			return null;
 		}
+		messages.add(String.format("found a candidate: %d ticks (%.1fs) over %d checkpoints, %s",
+			plan.ticks(), plan.seconds(), legs.size(),
+			flags.objective.name().toLowerCase()));
 		return new Candidate(plan, flags, List.copyOf(legs), fullRoute, from);
 	}
 
@@ -334,6 +354,15 @@ public final class PracticeJob {
 			return;
 		}
 
+		// Anything the search threads wanted to say, said on the main thread.
+		for (String message = messages.poll(); message != null; message = messages.poll()) {
+			Chat.info("practice: " + message);
+		}
+		if (++sinceHeartbeat >= HEARTBEAT_TICKS) {
+			sinceHeartbeat = 0;
+			heartbeat();
+		}
+
 		switch (stage) {
 			case SEARCHING -> {
 				Candidate candidate = ready.poll();
@@ -347,11 +376,41 @@ public final class PracticeJob {
 			case RESETTING -> {
 				if (--settleTicks <= 0) {
 					attempts++;
+					Chat.info(String.format("attempt %d: running %.1fs over %d checkpoints%s",
+						attempts, current.plan().seconds(), current.legs().size(),
+						current.fullRoute() ? "" : " (drilling leg " + (focusLeg + 1) + ")"));
 					executor = new Executor(current.plan(), player);
 					stage = Stage.ATTEMPTING;
 				}
 			}
 			case ATTEMPTING -> tickAttempt(player);
+		}
+	}
+
+	/**
+	 * A line every five seconds saying what is going on.
+	 *
+	 * <p>Without it a search that cannot solve the course looks exactly like a crash: the
+	 * first real run of this printed "practice started" and then nothing at all for minutes,
+	 * which is why it was reported as not working.
+	 */
+	private void heartbeat() {
+		switch (stage) {
+			case SEARCHING -> {
+				if (attempts == 0 && successes == 0) {
+					Chat.overlay(String.format("NeonPK TRAIN: still searching %d checkpoints (%d failed searches)",
+						checkpoints.size(), searchesFailed));
+					if (searchesFailed > 0 && searchesFailed % 8 == 0) {
+						Chat.warn("practice is not finding a route for the whole course. "
+							+ "Last reason: " + lastFailure);
+						Chat.line("a long course often needs more budget: "
+							+ "%pk train stop, then %pk set time 15000 and try fewer checkpoints");
+					}
+				}
+			}
+			case ATTEMPTING -> Chat.overlay(overlay());
+			case RESETTING -> {
+			}
 		}
 	}
 
@@ -404,15 +463,18 @@ public final class PracticeJob {
 			}
 			case FELL -> {
 				lastFailure = "fell past the course floor after checkpoint " + reached;
+				Chat.warn("attempt " + attempts + ": " + lastFailure);
 				noteLegFailure(reached);
 			}
 			case DIED -> {
 				lastFailure = "died after checkpoint " + reached;
+				Chat.warn("attempt " + attempts + ": " + lastFailure);
 				noteLegFailure(reached);
 			}
 			case RAN_SHORT -> {
 				lastFailure = "the plan ran out " + describeShortfall(reached)
 					+ " - the move catalogue or the search is short of something";
+				Chat.warn("attempt " + attempts + ": " + lastFailure);
 				noteLegFailure(reached);
 			}
 		}

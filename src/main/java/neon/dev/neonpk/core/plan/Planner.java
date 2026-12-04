@@ -50,6 +50,24 @@ public final class Planner {
 	/** Counted so {@code --debug} can say whether the library actually helped. */
 	private int libraryHits;
 
+	/**
+	 * How far the search has got, readable from another thread.
+	 *
+	 * <p>A long course is many seconds of work, and without this the caller cannot tell a
+	 * search in progress from a hung one — which is exactly how a 16-checkpoint route looked
+	 * the first time one was tried.
+	 */
+	private volatile int legsDone;
+	private volatile int legsTotal;
+
+	public int legsDone() {
+		return legsDone;
+	}
+
+	public int legsTotal() {
+		return legsTotal;
+	}
+
 	public Planner(PlayerSim sim, Flags flags, Guide guide) {
 		this(sim, flags, guide, null);
 	}
@@ -95,9 +113,13 @@ public final class Planner {
 		int[] checkpointTicks = new int[checkpoints.size()];
 		PlayerState state = start.copy();
 
+		legsTotal = checkpoints.size();
+		legsDone = 0;
+
 		for (int i = 0; i < checkpoints.size(); i++) {
 			Leg leg = planLeg(state, checkpoints.get(i));
 			nodes += leg.nodes;
+			legsDone = i + 1;
 
 			if (!leg.reached) {
 				long millis = (System.nanoTime() - startedAt) / 1_000_000;

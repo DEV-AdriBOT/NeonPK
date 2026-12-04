@@ -368,6 +368,14 @@ public final class Session {
 		activePlanner = planner;
 		phase = Phase.PLANNING;
 
+		// A long course is many seconds of search, and silence reads as a hang.
+		long worstCaseMs = (long) legs.size() * runFlags.timeBudgetMs;
+		if (worstCaseMs > 8000) {
+			Chat.info(String.format("planning %d checkpoints; this can take up to %ds "
+				+ "(%d ms budget each). F10 or C aborts.",
+				legs.size(), worstCaseMs / 1000, runFlags.timeBudgetMs));
+		}
+
 		planThread = new Thread(() -> {
 			try {
 				pendingPlan = planner.plan(start, legs);
@@ -476,8 +484,12 @@ public final class Session {
 				Plan ready = pendingPlan;
 				pendingPlan = null;
 				onPlanReady(ready);
-			} else {
-				Chat.overlay("NeonPK: planning...");
+			} else if (activePlanner != null) {
+				int total = activePlanner.legsTotal();
+				Chat.overlay(total > 0
+					? String.format("NeonPK: planning checkpoint %d of %d...",
+						Math.min(activePlanner.legsDone() + 1, total), total)
+					: "NeonPK: planning...");
 			}
 		}
 
