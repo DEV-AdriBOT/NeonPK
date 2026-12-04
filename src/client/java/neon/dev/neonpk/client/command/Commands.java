@@ -3,7 +3,7 @@ package neon.dev.neonpk.client.command;
 import neon.dev.neonpk.client.Chat;
 import neon.dev.neonpk.client.Session;
 import neon.dev.neonpk.client.Storage;
-import neon.dev.neonpk.client.train.TrainingJob;
+import neon.dev.neonpk.client.train.PracticeJob;
 import neon.dev.neonpk.core.config.Flags;
 import neon.dev.neonpk.core.plan.Plan;
 import neon.dev.neonpk.core.route.Route;
@@ -169,14 +169,31 @@ public final class Commands {
 
 			case "train" -> {
 				if (!arguments.isEmpty() && arguments.get(0).equalsIgnoreCase("stop")) {
-					if (TrainingJob.isRunning()) {
-						TrainingJob.stop();
+					if (PracticeJob.isRunning()) {
+						PracticeJob.stop();
+						// Practice has just written new manoeuvres; a later run must see them.
+						session.forgetLibrary();
 					} else {
-						session.stop("training selection cancelled");
+						session.stop("practice selection cancelled");
 					}
-				} else {
-					TrainingJob.selectCourse(arguments);
+					return;
 				}
+				if (!arguments.isEmpty() && arguments.get(0).equalsIgnoreCase("report")) {
+					List<String> lines = PracticeJob.report();
+					if (lines.isEmpty()) {
+						Chat.info("nothing practised in this session yet");
+					} else {
+						Chat.info("tightest manoeuvres so far:");
+						lines.forEach(Chat::line);
+					}
+					return;
+				}
+				Flags flags = session.flags().copy();
+				List<String> rest = flags.parse(arguments);
+				if (!rest.isEmpty()) {
+					Chat.warn("ignoring " + String.join(" ", rest));
+				}
+				session.beginTrainingMarking(flags, arguments);
 			}
 
 			case "verify" -> {
@@ -207,17 +224,18 @@ public final class Commands {
 	private static void status(Session session) {
 		Chat.info("phase: " + session.phase().name().toLowerCase());
 		Chat.line("checkpoints: " + session.route().size());
-		Chat.line("guide: " + (session.flags().useNn
-			? (session.network() == null ? "network requested but none trained yet, using geometric"
-				: "trained network")
-			: "geometric"));
+
+		var library = session.library();
+		Chat.line(String.format("library: %d manoeuvres (%d verified in game), from %s%s",
+			library.size(), library.verifiedCount(), session.librarySource(),
+			session.flags().useLibrary ? "" : " - disabled by --no-library"));
 
 		Plan plan = session.plan();
 		if (plan != null) {
 			Chat.line("last plan: " + plan.summary());
 		}
-		if (TrainingJob.isRunning()) {
-			Chat.line("training: " + TrainingJob.describe());
+		if (PracticeJob.isRunning()) {
+			Chat.line("practice: " + PracticeJob.describeActive());
 		}
 	}
 
@@ -231,11 +249,16 @@ public final class Commands {
 		Chat.line("%pk save <name> / load <name> / routes");
 		Chat.line("%pk flags           show the current flags");
 		Chat.line("%pk set <flag> <v>  change one flag");
-		Chat.line("%pk train [--iters n] [--pop n] [--courses n]");
-		Chat.line("  opens freecam: mark the course, right click starts training instead of running");
-		Chat.line("  --generated skips selection and trains on random courses");
+		Chat.line("%pk train [flags]   freecam: mark a course, right click practises it");
+		Chat.line("                    singleplayer with cheats only; runs until you stop it");
+		Chat.line("%pk train stop      stop practising and save what was verified");
+		Chat.line("%pk train report    the tightest manoeuvres found so far");
 		Chat.line("%pk verify [ticks]   record yourself and check the simulator against the game");
 		Chat.line("%pk status");
+		Chat.info("keys:");
+		Chat.line("Z   undo the last checkpoint while marking");
+		Chat.line("C   cancel the selection or the current run");
+		Chat.line("F10 stop the bot immediately, in any mode");
 		Chat.info("flags:");
 		for (String line : Flags.help()) {
 			Chat.line(line);

@@ -33,8 +33,17 @@ public final class PlayerSim {
 	public static final float JUMP_POWER = 0.42F;
 	public static final float AIR_DRAG_HORIZONTAL = 0.91F;
 	public static final float AIR_DRAG_VERTICAL = 0.98F;
-	/** {@code LivingEntity.getFlyingSpeed}: in-air acceleration. */
+	/**
+	 * {@code Player.getFlyingSpeed}: in-air acceleration while walking.
+	 *
+	 * <p>{@code Player} overrides {@code LivingEntity.getFlyingSpeed} with
+	 * {@code isSprinting() ? 0.025999999F : 0.02F}, so a sprinting player accelerates 30%
+	 * harder in mid-air. Using the walking value for both — which this class did until the
+	 * decompiled 26.2 source was checked against it — shortens every sprint jump.
+	 */
 	public static final float FLYING_SPEED = 0.02F;
+	/** {@code Player.getFlyingSpeed} while sprinting; note it is not exactly 0.026. */
+	public static final float FLYING_SPEED_SPRINTING = 0.025999999F;
 	/** {@code Attributes.SNEAKING_SPEED}. */
 	public static final double SNEAKING_SPEED = 0.3;
 	/** {@code Attributes.STEP_HEIGHT}. */
@@ -97,7 +106,12 @@ public final class PlayerSim {
 		boolean wasForwardImpulse = s.prevForwardImpulse;
 		boolean wasShiftKeyDown = s.prevShift;
 
-		s.crouching = in.shift() && fits(s, HEIGHT_CROUCHING);
+		// Both the shift key and the forced-crouch test are read from keyPresses *before*
+		// input.tick() installs this tick's keys, so crouching reacts to sneak one tick
+		// late. That tick matters: it is the difference between the edge back-off applying
+		// on the tick you land and the tick after.
+		s.crouching = fits(s, HEIGHT_CROUCHING)
+			&& (wasShiftKeyDown || !fits(s, HEIGHT_STANDING));
 
 		if (wasShiftKeyDown || in.backward()) {
 			s.sprintTriggerTime = 0;
@@ -158,7 +172,7 @@ public final class PlayerSim {
 			s.noJumpDelay = 0;
 		}
 
-		travelInAir(s, jumping);
+		travelInAir(s, jumping, in.shift());
 	}
 
 	/** {@code LocalPlayer.applyInput} + {@code modifyInput}. */
@@ -219,7 +233,7 @@ public final class PlayerSim {
 	}
 
 	/** {@code LivingEntity.travelInAir}. */
-	private void travelInAir(PlayerState s, boolean jumping) {
+	private void travelInAir(PlayerState s, boolean jumping, boolean shift) {
 		BlockProps below = blockBelowThatAffectsMovement(s);
 		float blockFriction = s.onGround ? below.friction() : 1.0F;
 
@@ -233,6 +247,13 @@ public final class PlayerSim {
 			s.vx = SimMath.clamp(s.vx, -0.15, 0.15);
 			s.vz = SimMath.clamp(s.vz, -0.15, 0.15);
 			s.vy = Math.max(s.vy, -0.15);
+			// Holding sneak on a ladder stops the slide entirely, which is how you wait on
+			// one. This reads the current tick's key, not the lagged `crouching` flag:
+			// isSuppressingSlidingDownLadder() is isShiftKeyDown(), and travel runs after
+			// input.tick() has installed this tick's keys.
+			if (s.vy < 0.0 && shift && !inBlock.has(BlockProps.FLAG_SCAFFOLDING)) {
+				s.vy = 0.0;
+			}
 		}
 
 		move(s);
@@ -257,7 +278,7 @@ public final class PlayerSim {
 	/** {@code LivingEntity.getFrictionInfluencedSpeed}. */
 	private float frictionInfluencedSpeed(PlayerState s, float blockFriction) {
 		if (!s.onGround) {
-			return FLYING_SPEED;
+			return s.sprinting ? FLYING_SPEED_SPRINTING : FLYING_SPEED;
 		}
 		float speed = speed(s);
 		return blockFriction > 0.6F

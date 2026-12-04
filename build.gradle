@@ -73,36 +73,106 @@ jar {
 	}
 }
 
-// Explicit export: a normal build never silently packages local experimental weights.
+// Explicit export: a normal build never silently packages the manoeuvres practised locally.
 // Gradle runClient (including IntelliJ's Minecraft Client configuration) uses run/config.
-def trainedWeights = layout.projectDirectory.file(
-	providers.gradleProperty("neonpkWeights").getOrElse("run/config/neonpk/weights.bin"))
+//
+// This is deliberately not a Jar task reading `zipTree` of another jar. That is what the
+// previous version did, and it broke under Gradle 9.8's configuration cache: zipTree needs the
+// Project, and touching the Project from a task action at execution time is exactly what the
+// cache forbids. Copying entries with plain java.util.zip keeps the task to its declared
+// inputs and outputs, which is cacheable and also much easier to reason about.
+abstract class ExportTrainedJar extends DefaultTask {
 
-tasks.register("exportTrainedJar", Jar) {
-	group = "build"
-	description = "Export the mod with the weights trained in the development client."
-	dependsOn tasks.named("jar"), tasks.named("test")
-	archiveClassifier = "trained"
-	destinationDirectory = layout.buildDirectory.dir("libs")
-	inputs.file(trainedWeights).optional()
-	from(tasks.named("jar", Jar).flatMap { it.archiveFile }.map { zipTree(it) }) {
-		exclude "assets/neonpk/weights.bin"
-	}
-	from(trainedWeights) {
-		into "assets/neonpk"
-		rename { "weights.bin" }
-	}
-	doFirst {
-		def file = trainedWeights.asFile
-		if (!file.isFile()) {
-			throw new GradleException("No trained model at ${file}. Finish %pk train in the development client first.")
+	/** The remapped mod jar to start from. */
+	@InputFile
+	abstract RegularFileProperty getSourceJar()
+
+	/**
+	 * The practised manoeuvre library to embed.
+	 *
+	 * <p>A file collection rather than an InputFile because a missing library is a normal
+	 * situation that deserves an explanation, and an InputFile would make Gradle abort with
+	 * its own generic "input file does not exist" before the task could say anything useful.
+	 */
+	@InputFiles
+	abstract ConfigurableFileCollection getLibrary()
+
+	@OutputFile
+	abstract RegularFileProperty getOutputJar()
+
+	/** Where the library goes inside the jar; must match Storage.LIBRARY_FILE. */
+	@Input
+	abstract Property<String> getEntryName()
+
+	@TaskAction
+	void export() {
+		def libraryFile = library.singleFile
+		if (!libraryFile.isFile()) {
+			throw new GradleException(
+				"Nothing trained yet: no manoeuvre library at ${libraryFile}.\n"
+					+ "  Run the development client, use '%pk train' to mark and practise a course,\n"
+					+ "  land it at least once, then '%pk train stop' to save the library.\n"
+					+ "  To export from somewhere else: -PneonpkLibrary=<path>")
 		}
-		file.withDataInputStream { stream ->
-			if (stream.readInt() != 0x4E504B31) {
-				throw new GradleException("Not a NeonPK weights file: ${file}")
+		def text = libraryFile.getText("UTF-8")
+		// Refuse to ship something that is not a library, or one with nothing verified in
+		// game: an export that silently contains no usable manoeuvres is worse than no
+		// export, because it looks like it worked.
+		if (!text.startsWith("neonpk-maneuvers")) {
+			throw new GradleException(
+				"${libraryFile} is not a NeonPK manoeuvre library (no 'neonpk-maneuvers' header).")
+		}
+		def entries = text.readLines().count { it.startsWith("m\t") }
+		if (entries == 0) {
+			throw new GradleException(
+				"${libraryFile} has no manoeuvres in it. Run '%pk train' in the development "
+					+ "client, land the course at least once, then '%pk train stop' to save.")
+		}
+
+		def source = sourceJar.get().asFile
+		def target = outputJar.get().asFile
+		target.parentFile.mkdirs()
+		def name = entryName.get()
+		def entryPath = "assets/neonpk/${name}"
+
+		new java.util.zip.ZipOutputStream(target.newOutputStream()).withCloseable { out ->
+			new java.util.zip.ZipFile(source).withCloseable { zip ->
+				zip.entries().each { entry ->
+					// Drop any previously bundled library so re-exporting cannot duplicate it.
+					if (entry.name == entryPath) {
+						return
+					}
+					out.putNextEntry(new java.util.zip.ZipEntry(entry.name))
+					if (!entry.directory) {
+						zip.getInputStream(entry).withCloseable { it.transferTo(out) }
+					}
+					out.closeEntry()
+				}
 			}
+			out.putNextEntry(new java.util.zip.ZipEntry(entryPath))
+			out.write(text.getBytes("UTF-8"))
+			out.closeEntry()
 		}
+
+		logger.lifecycle("Exported ${target} with ${entries} manoeuvres.")
 	}
+}
+
+def practisedLibrary = layout.projectDirectory.file(
+	providers.gradleProperty("neonpkLibrary").getOrElse("run/config/neonpk/maneuvers.neonpk"))
+
+tasks.register("exportTrainedJar", ExportTrainedJar) {
+	group = "build"
+	description = "Export the mod with the manoeuvres practised in the development client."
+	// This project builds against official mappings, so Loom produces no `remapJar` and no
+	// refmap: `jar` is the artefact that `build` puts in build/libs and the one that runs in
+	// a real instance. Verified by listing the project's tasks, not assumed.
+	sourceJar = tasks.named("jar", Jar).flatMap { it.archiveFile }
+	library.from(practisedLibrary)
+	entryName = "maneuvers.neonpk"
+	outputJar = layout.buildDirectory.file(
+		providers.provider { "libs/${project.name}-${project.version}-trained.jar" })
+	dependsOn tasks.named("test")
 }
 
 // configure the maven publication

@@ -1,0 +1,5 @@
+{
+  "key.neonpk.undo": "NeonPK: undo last checkpoint",
+  "key.neonpk.cancel": "NeonPK: cancel selection",
+  "key.neonpk.panic": "NeonPK: stop the bot now"
+}

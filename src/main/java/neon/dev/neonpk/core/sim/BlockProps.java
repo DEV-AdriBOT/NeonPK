@@ -32,6 +32,12 @@ public record BlockProps(
 	public static final int FLAG_NO_COLLISION = 1 << 7;
 	/** Slime: cancels fall damage and bounces. */
 	public static final int FLAG_BOUNCY = 1 << 8;
+	/**
+	 * Scaffolding, which is the one climbable a sneaking player still slides down.
+	 * {@code LivingEntity.handleOnClimbable} special-cases it by block, so the capture has
+	 * to carry that fact across the boundary.
+	 */
+	public static final int FLAG_SCAFFOLDING = 1 << 9;
 
 	private static final Aabb[] NO_BOXES = new Aabb[0];
 	private static final Aabb[] FULL_CUBE = { Aabb.ofBlock() };

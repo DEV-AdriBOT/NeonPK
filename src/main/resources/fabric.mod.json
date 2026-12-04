@@ -3,7 +3,7 @@
 	"id": "neonpk",
 	"version": "${version}",
 	"name": "NeonPK",
-	"description": "Parkour solver for Minecraft: an exact player-physics simulator plus a trainable search that plans and executes jumps between checkpoints you mark in freecam.",
+	"description": "Parkour solver for Minecraft: an exact player-physics simulator, a deterministic search over whole moves, and a library of manoeuvres verified by practising them with the real player.",
 	"authors": [
 		"Neon"
 	],

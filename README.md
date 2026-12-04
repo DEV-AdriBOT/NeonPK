@@ -14,6 +14,14 @@ y una búsqueda encima que descubre los saltos por sí sola.
 3. **Click derecho** → ese bloque es la **meta**: sale de freecam, planifica y corre.
 4. `%pk stop` aborta en cualquier momento.
 
+Teclas (rebindables en Controles):
+
+| Tecla | Efecto |
+|---|---|
+| **Z** | Deshace el último checkpoint mientras marcas |
+| **C** | Cancela la selección entera o la ejecución |
+| **F10** | **Parada inmediata** del bot, en cualquier modo |
+
 ```
 %pk start --no-fall --speed      marcar con esas flags
 %pk run [nombre]                 planificar y correr lo marcado, o una ruta guardada
@@ -21,8 +29,9 @@ y una búsqueda encima que descubre los saltos por sí sola.
 %pk save <n> / load <n> / routes guardar y recuperar rutas
 %pk flags                        ver las flags actuales
 %pk set <flag> <valor>           cambiar una
-%pk train [--iters n] [--pop n]  abrir freecam y marcar un circuito para entrenar
-%pk train --generated           entrenar con circuitos generados (opcional)
+%pk train [flags]                abrir freecam y marcar un circuito para practicar
+%pk train stop                   parar la práctica y guardar lo verificado
+%pk train report                 las maniobras con menos margen encontradas
 %pk verify [ticks]               comprobar el simulador contra el juego real
 %pk status
 %pk help
@@ -39,7 +48,8 @@ y una búsqueda encima que descubre los saltos por sí sola.
 | `--no-sprint` / `--no-sneak` | Prohíbe correr / agacharse |
 | `--tol <n>` | Radio de tolerancia del checkpoint (def. 0.6) |
 | `--budget <n>` / `--time <ms>` | Presupuesto de búsqueda por tramo |
-| `--nn` / `--no-nn` | Usar o no la red para guiar la búsqueda |
+| `--library` / `--no-library` | Reutilizar o no las maniobras verificadas |
+| `--floor <y>` | Altura por debajo de la cual un intento de práctica es fallo (auto) |
 | `--dry` | Solo planifica y dibuja la ruta |
 | `--debug` | Dibuja el camino y muestra estadísticas |
 
@@ -48,13 +58,13 @@ y una búsqueda encima que descubre los saltos por sí sola.
 ```
 core/sim    PlayerSim     — física del jugador de 26.2, reimplementada tick a tick
 core/plan   Planner       — A* ponderado sobre "movimientos" (sprint-jump, neo, sneak...)
-core/agent  Mlp + NnGuide — red que guía la búsqueda
-core/train  Trainer       — entrenamiento por estrategia evolutiva (CEM)
+core/lib    Maneuver      — biblioteca de maniobras verificadas (condiciones + inputs)
+client/train PracticeJob  — práctica con el personaje real en singleplayer
 client/*    freecam, comandos, captura del mundo, ejecución, render
 ```
 
 `core` es **Java puro, sin un solo import de Minecraft**. Por eso se puede testear con JUnit y
-entrenar a millones de ticks por segundo sin arrancar el juego. El cliente solo traduce: congela
+simular millones de ticks por segundo sin arrancar el juego. El cliente solo traduce: congela
 una región del mundo en un `BlockGrid` (leyendo fricción, factores de salto y formas de colisión
 *del bloque*, no hardcodeadas) y mete el `Input` planificado en el jugador real.
 
@@ -82,47 +92,73 @@ Incluye detalles que importan y son fáciles de olvidar: la tabla de senos de `M
 *cuadrado* unidad de 26.x, el sneak en el borde, el step-up a losas, y la ventana de un tick en
 la que puedes saltar estando ya fuera del bloque.
 
+#### Cuatro errores encontrados leyendo el código de 26.2
+
+Auditando `PlayerSim` contra las fuentes decompiladas (`./gradlew genSources`) aparecieron
+cuatro discrepancias reales, todas corregidas y fijadas con tests. Detalle completo en
+[`docs/INVESTIGACION.md`](docs/INVESTIGACION.md):
+
+1. **Aceleración en el aire con sprint.** `Player.getFlyingSpeed()` devuelve `0.025999999F`
+   corriendo, no `0.02F`. **Medido: el alcance de un salto con sprint pasa de 3.337 a 3.629
+   bloques — 0.292 de error (~8.8%) en cada salto.** El límite de desincronización del
+   ejecutor es 0.35, así que un solo salto ya dejaba la ejecución al borde de romperse. Esto
+   por sí solo explicaría que una ruta correcta en simulación falle en el juego.
+2. **`crouching` iba un tick adelantado.** `LocalPlayer.aiStep` lo calcula con la tecla *antes*
+   de `input.tick()`, así que el agachado responde con un tick de retraso.
+3. **No se modelaba el agachado forzado** bajo un techo de 1.5 (losas, que estos mapas usan).
+4. **Sneak en escalera.** `handleOnClimbable` anula la caída al agacharse; los mapas tienen
+   **21 escaleras**, así que no era académico.
+
 `%pk verify` cierra el círculo dentro del juego: graba tus propios movimientos y los reproduce
-en el simulador. Si la desviación no es ~0, el plan no es fiable y te lo dice.
+en el simulador. **Nada de lo anterior sustituye a esa medida**: las correcciones están
+validadas contra el código fuente y contra los tests, no contra el juego en marcha.
 
-### Lo que la red hace y lo que no
+### Práctica y biblioteca de maniobras
 
-#### Entrenar en tus propios circuitos o en un salto que falla
+**No hay red neuronal.** Se quitó con una medida detrás: la heurística geométrica ya resolvía
+los circuitos en menos de 10 nodos y la red daba +0.1 a +2.8 puntos sobre la base, es decir
+ruido. Lo que se guarda ahora no son pesos, sino **maniobras verificadas**.
 
-1. Abre tu mundo y ponte quieto en el bloque de salida, sin volar.
-2. `%pk train --iters 30 --pop 24`: abre **la misma freecam** que `%pk start`, en modo
-   **TRAIN**. La salida queda guardada automáticamente antes de mover la cámara.
-3. Marca checkpoints con click izquierdo. Click derecho marca la meta y **empieza a
-   entrenar**, no a ejecutar el parkour. No hace falta `--dry` ni otro comando.
-4. El entrenamiento captura los bloques reales y hace los intentos en el simulador, sin
-   mover al personaje. Continúa desde los pesos anteriores si existen y muestra el progreso.
-5. Al acabar compara checkpoints alcanzados, ticks y nodos de búsqueda antes/después en
-   simulación. Esto no sustituye una prueba dentro del juego.
-6. `%pk run --dry=false` para probarlo; `%pk train stop` o `%pk stop` para detenerlo.
+Una maniobra es una grabación de lo que funcionó *de verdad*, con las condiciones bajo las que
+se observó:
 
-Para aislar un salto basta con marcar su aterrizaje como meta. Puedes guardar sus checkpoints
-con `%pk save salto` y recuperarlos con `%pk load salto` para ejecutarlo en ese mismo mundo.
-`%pk train` abre una selección nueva; los bloques se capturan al confirmar la meta, así que
-puedes modificar el salto y repetir.
+- condiciones de salida: posición de aterrizaje relativa, velocidad, en suelo o aire, sprint sí/no;
+- la **geometría local** alrededor del salto (altura de superficie y hueco libre por columna,
+  no nombres de bloques: un salto a cuarzo liso se comporta igual que uno a piedra);
+- los inputs y el yaw tick a tick, con el yaw **relativo al rumbo** salida→aterrizaje, para que
+  la misma grabación sirva en cualquier dirección;
+- el margen del aterrizaje y la desviación medida entre simulación y juego.
 
-Esto entrena por intentos simulados; **no graba ni imita una demostración tuya**.
-Tampoco garantiza resolver cualquier salto: la red ordena los movimientos que el solver
-ya sabe explorar. Una física incorrecta o una maniobra ausente no se arreglan cambiando pesos.
-Entrenar solo en un salto puede empeorar otros circuitos: conservar el mejor candidato
-del entrenamiento actual no garantiza conservar el rendimiento en mapas anteriores.
+Se reutiliza **solo si las condiciones y la geometría encajan**, y aun así **se vuelve a
+simular**: una grabación es evidencia de que algo funcionó una vez, no permiso para darlo por
+bueno. Si el replay no aterriza donde dice la grabación, el terreno no es el mismo y la búsqueda
+sigue. Por eso una biblioteca mala hace la búsqueda más lenta, nunca incorrecta.
 
-La red **solo ordena** la búsqueda: escala la heurística (como máximo ±50%) y ajusta qué
-movimiento se prueba antes (±4 ticks). **Nunca decide qué es posible** — un movimiento solo se
-acepta si el simulador dice que funciona. Una red mal entrenada hace la búsqueda más lenta,
-jamás incorrecta.
+#### Practicar un circuito
 
-**Estado honesto del entrenamiento:** el bucle acepta tu circuito capturado o cursos
-generados, con CEM multihilo y pesos guardados en `config/neonpk/weights.bin`. En los circuitos generados la
-heurística geométrica ya resuelve casi todo en menos de 10 nodos, así que la mejora medida de la
-red está a nivel de ruido (+0.1 a +2.8 puntos sobre la base). Dicho de otra forma: la
-infraestructura entrenable está hecha y es real, pero todavía no he demostrado que la red aporte
-nada. Donde debería notarse es en circuitos largos y con muchas rutas posibles. Sin pesos
-entrenados el mod usa la heurística geométrica automáticamente.
+Solo en **singleplayer con comandos**, porque en ningún otro sitio se puede devolver al jugador
+a la salida de forma honesta. Si no se cumple, se niega y explica por qué.
+
+1. Abre tu mundo, ponte quieto en el bloque de salida, sin volar.
+2. `%pk train`: la **misma freecam** que `%pk start`, en modo TRAIN. La salida se guarda antes
+   de mover la cámara.
+3. Marca checkpoints con click izquierdo; click derecho marca la meta y **empieza a practicar**.
+4. Busca candidatos en paralelo (dejando 2 núcleos al juego) y los prueba **con tu personaje**,
+   uno detrás de otro, en supervivencia y sin vuelo — un intento volando no demuestra nada.
+5. Si falla, teletransporta a la salida y prueba otra variante. No termina solo: corre hasta
+   `%pk train stop`, `%pk stop` o **F10**, y lo conseguido se conserva.
+
+Los fallos se distinguen **a propósito**, porque se arreglan en sitios distintos:
+
+| Mensaje | Qué significa |
+|---|---|
+| *no route found* / *the plan ran out* | Falta un movimiento en el catálogo o la búsqueda es insuficiente |
+| *the game disagreed with the simulation by X blocks* | La física o la ejecución están mal. **Repetir el intento no lo arregla**, solo lo localiza |
+| *fell past the course floor* / *died* | El plan era malo; los mapas sobre el vacío hacen esto fiable de detectar |
+
+Si falla a mitad, practica ese tramo aislado — pero **un tramo que funciona empezando parado no
+demuestra nada**, así que eso nunca cuenta como verificación: solo se registran maniobras tras
+completar el recorrido entero con el momentum real de llegada.
 
 ## Limitaciones conocidas
 
@@ -132,40 +168,49 @@ entrenados el mod usa la heurística geométrica automáticamente.
 - Si tienes **menos de 7 de comida** no puedes correr y el plan no coincidirá: te avisa.
 - En **servidores** con corrección de posición o anti-cheat, la ejecución puede desincronizarse;
   se detecta comparando contra el plan tick a tick y se re-planifica (`--retries`).
-- El cliente arranca y los mixins se aplican limpiamente, pero el comportamiento **dentro del
-  mundo** (freecam, clicks, render de la ruta) no está probado automáticamente — eso necesita
-  jugarlo.
+- Mecánicas no simuladas (nadar, lava, elytra, montar, levitación, jump boost, speed, slowness,
+  slow falling, auto-jump, vuelo creativo): `Preflight` las **detecta y se niega a planificar**,
+  en lugar de producir un plan inválido en silencio. La única condición que sí resuelve es la
+  falta de sprint (comida ≤ 6): replanifica sin correr y lo dice.
+- El cliente arranca y los mixins se aplican limpiamente, pero **el comportamiento dentro del
+  mundo no está probado**: freecam, clicks de marcado, teclas Z/C/F10, render con los `Gizmos`
+  de 26.2, ejecución real del plan, modo práctica y `%pk verify` compilan y tienen la lógica
+  escrita, pero nadie los ha ejecutado jugando. Que compile no demuestra nada sobre esto.
 
 ## Compilar y probar
 
-### Entrenar en IntelliJ y usar lo aprendido en tu instancia normal
+### Practicar en IntelliJ y llevarlo a tu instancia normal
 
-1. Ejecuta **Minecraft Client** desde las configuraciones de IntelliJ, o la tarea Gradle
-   `runClient`. El directorio del juego de desarrollo es `run/`.
-2. Copia tus mundos a `run/saves/` y abre uno en ese cliente.
-3. Ponte en la salida y usa `%pk train`: misma freecam, mismos checkpoints; click derecho
-   confirma la meta y comienza el entrenamiento. Espera el mensaje de pesos guardados.
-4. En IntelliJ ejecuta la tarea Gradle **exportTrainedJar**, o:
+1. Ejecuta **Minecraft Client** desde IntelliJ, o la tarea Gradle `runClient`. El directorio
+   del juego de desarrollo es `run/`.
+2. Los dos mundos de prueba ya están copiados en `run/saves/` (ambos con comandos activados).
+3. Ponte en la salida y usa `%pk train`. Para cuando quieras con `%pk train stop`: ahí se
+   guarda `run/config/neonpk/maneuvers.neonpk`.
+4. Exporta:
 
    ```sh
    ./gradlew exportTrainedJar
    ```
 
-5. El resultado es `build/libs/neonpk-1.0.0-trained.jar`. Cópialo al directorio `mods/` de tu
-   instancia normal, **en lugar del otro JAR de NeonPK**, con Fabric y Fabric API para MC 26.2.
-   No necesitas trasladar los mundos de entrenamiento ni la carpeta de configuración.
+5. El resultado es `build/libs/neonpk-1.0.0-trained.jar`. Cópialo al `mods/` de tu instancia,
+   **en lugar del otro JAR de NeonPK**, con Fabric y Fabric API para MC 26.2. No necesitas
+   trasladar mundos ni la carpeta de configuración.
 
-El JAR incluye los pesos de `run/config/neonpk/weights.bin` en `assets/neonpk/weights.bin`.
-Si tu instancia ya tiene `config/neonpk/weights.bin`, ese modelo local tiene prioridad:
-renómbralo o haz una copia fuera de esa ruta si quieres usar el modelo incluido en el JAR.
-Al seguir entrenando, los nuevos pesos se guardan en la instancia, sin modificar el JAR.
+El JAR incluye la biblioteca en `assets/neonpk/maneuvers.neonpk`. **Lo local manda**: si tu
+instancia ya tiene `config/neonpk/maneuvers.neonpk`, se usa ese, para poder seguir practicando
+sin perder nada. `%pk status` dice cuál está en uso.
 
-`build` sigue produciendo un JAR normal sin pesos. La exportación es explícita y falla si
-todavía no hay modelo guardado; no inventa un modelo entrenado. Para usar pesos de otro lugar:
+`build` sigue produciendo un JAR normal **sin** datos locales. La exportación es explícita y
+**falla con un mensaje útil** si no hay nada entrenado o si el fichero no contiene maniobras; no
+inventa un JAR vacío. Para exportar desde otra ruta:
 
 ```sh
-./gradlew exportTrainedJar -PneonpkWeights=/ruta/a/weights.bin
+./gradlew exportTrainedJar -PneonpkLibrary=/ruta/a/maneuvers.neonpk
 ```
+
+Si la biblioteca es de un formato más nuevo que el del mod, se **rechaza con aviso** en vez de
+malinterpretarla; si es más vieja o tiene líneas corruptas, carga lo que puede y dice qué
+descartó.
 
 ```sh
 ./gradlew build     # jar en build/libs

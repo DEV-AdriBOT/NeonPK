@@ -53,7 +53,7 @@ class PlannerTest {
 
 	private static Flags fastFlags() {
 		Flags flags = new Flags();
-		flags.useNn = false;
+		flags.useLibrary = false;
 		// Keep the suite quick: every course here is solved in a handful of nodes.
 		flags.timeBudgetMs = 3000;
 		return flags;

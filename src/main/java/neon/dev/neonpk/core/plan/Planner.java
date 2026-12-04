@@ -44,18 +44,31 @@ public final class Planner {
 	private final Guide guide;
 	private final List<Primitive> primitives;
 	private final double damageAllowance;
+	private final neon.dev.neonpk.core.lib.ManeuverLibrary library;
 
 	private volatile boolean cancelled;
+	/** Counted so {@code --debug} can say whether the library actually helped. */
+	private int libraryHits;
 
 	public Planner(PlayerSim sim, Flags flags, Guide guide) {
+		this(sim, flags, guide, null);
+	}
+
+	public Planner(PlayerSim sim, Flags flags, Guide guide,
+	               neon.dev.neonpk.core.lib.ManeuverLibrary library) {
 		this.sim = sim;
 		this.grid = sim.grid();
 		this.flags = flags;
 		this.guide = guide;
 		this.primitives = Primitives.forFlags(flags);
+		this.library = flags.useLibrary ? library : null;
 		this.damageAllowance = flags.noFallDamage
 			? Double.MAX_VALUE
 			: Math.max(0.0, Math.floor(flags.maxFall - PlayerSim.SAFE_FALL_DISTANCE + 1.0E-6));
+	}
+
+	public int libraryHits() {
+		return libraryHits;
 	}
 
 	/** Asks the search to stop; it returns a failed plan shortly after. */
@@ -101,9 +114,81 @@ public final class Planner {
 			checkpointTicks[i] = inputs.size();
 		}
 
+		// Arriving is not the same as stopping. The last checkpoint is reached with whatever
+		// momentum the final jump left, and on these courses the block it lands on is often
+		// surrounded by void: a plan that ends on the arrival tick slides the player off it
+		// a moment later. Baritone guards the equivalent case with checkOvershootSafety;
+		// here there is a simulator, so the plan can simply be told how to stop.
+		String message = "ok";
+		Brake brake = brakeToStop(state, checkpoints.get(checkpoints.size() - 1));
+		if (brake != null) {
+			inputs.addAll(brake.inputs());
+			states.addAll(brake.states());
+		} else {
+			message = "ok, but the finish is reached with momentum that could not be braked "
+				+ "to a stop - expect to slide";
+		}
+
 		long millis = (System.nanoTime() - startedAt) / 1_000_000;
 		return new Plan(List.copyOf(inputs), checkpointTicks, List.copyOf(states),
-			new Plan.Stats(nodes, millis, checkpoints.size(), -1, "ok"));
+			new Plan.Stats(nodes, millis, checkpoints.size(), -1, message));
+	}
+
+	/** The extra ticks that bring the player to a halt after the finish. */
+	private record Brake(List<SimInput> inputs, List<PlayerState> states) {
+	}
+
+	/** Longest braking tail worth appending; stopping takes a handful of ticks at most. */
+	private static final int MAX_BRAKE_TICKS = 20;
+
+	/**
+	 * Finds inputs that stop the player where they are.
+	 *
+	 * <p>Sneaking is tried first because {@code maybeBackOffFromEdge} is what actually keeps
+	 * a player on a one-block landing; plain coasting is the fallback for when sneaking is
+	 * disallowed.
+	 *
+	 * <p>A brake that merely stops eventually is not good enough: coasting at sprint speed
+	 * off a one-block pillar and halting on the next one "stops" the player somewhere the
+	 * route never asked for. So every braking tick has to stay on the finish.
+	 *
+	 * @return null if the player cannot be stopped on the finish, which is worth reporting
+	 */
+	private Brake brakeToStop(PlayerState from, Checkpoint finish) {
+		if (from.horizontalSpeed() < 1.0E-3 && from.onGround) {
+			return new Brake(List.of(), List.of());
+		}
+
+		boolean[] useSneak = flags.allowSneak ? new boolean[] { true, false } : new boolean[] { false };
+		for (boolean sneak : useSneak) {
+			List<SimInput> inputs = new ArrayList<>();
+			List<PlayerState> states = new ArrayList<>();
+			PlayerState state = from.copy();
+			boolean stopped = false;
+
+			for (int i = 0; i < MAX_BRAKE_TICKS; i++) {
+				SimInput input = new SimInput(false, false, false, false, false, sneak, false,
+					state.yaw);
+				sim.tick(state, input);
+				inputs.add(input);
+				states.add(state.copy());
+
+				if (!isAcceptable(state)
+					|| !finish.isReachedBy(state.x, state.y, state.z, state.onGround)) {
+					stopped = false;
+					break;
+				}
+				if (state.onGround && state.horizontalSpeed() < 1.0E-3) {
+					stopped = true;
+					break;
+				}
+			}
+
+			if (stopped) {
+				return new Brake(inputs, states);
+			}
+		}
+		return null;
 	}
 
 	/** The result of searching a single checkpoint-to-checkpoint leg. */
@@ -116,20 +201,48 @@ public final class Planner {
 		PlayerState end;
 	}
 
+	/**
+	 * One search node. An edge is either a catalogue primitive or a recorded manoeuvre
+	 * replayed at a bearing; exactly one of the two is set on any node but the root.
+	 */
 	private static final class Node {
 		final PlayerState state;
 		final Node parent;
 		final Primitive via;
+		final neon.dev.neonpk.core.lib.Maneuver viaManeuver;
+		final double bearing;
 		final double g;
 		final double f;
 
 		Node(PlayerState state, Node parent, Primitive via, double g, double f) {
+			this(state, parent, via, null, 0.0, g, f);
+		}
+
+		Node(PlayerState state, Node parent, Primitive via,
+		     neon.dev.neonpk.core.lib.Maneuver viaManeuver, double bearing, double g, double f) {
 			this.state = state;
 			this.parent = parent;
 			this.via = via;
+			this.viaManeuver = viaManeuver;
+			this.bearing = bearing;
 			this.g = g;
 			this.f = f;
 		}
+
+		String edgeName() {
+			if (via != null) {
+				return via.name();
+			}
+			return viaManeuver == null ? "start" : "library:" + viaManeuver.name();
+		}
+
+		boolean hasEdge() {
+			return via != null || viaManeuver != null;
+		}
+	}
+
+	/** A library-sourced child, kept with its state so the goal test can run immediately. */
+	private record ManeuverChild(Node node, PlayerState state) {
 	}
 
 	private Leg planLeg(PlayerState start, Checkpoint checkpoint) {
@@ -203,6 +316,22 @@ public final class Planner {
 				closestNode = node;
 			}
 
+			// A recording that fits is tried before the catalogue, which is the entire
+			// point of practising: on a course that has been practised the search finds the
+			// jump immediately instead of rediscovering it.
+			if (library != null && node.state.onGround) {
+				for (ManeuverChild child : libraryChildren(node, target)) {
+					if (checkpoint.isReachedBy(child.state.x, child.state.y, child.state.z,
+						child.state.onGround)) {
+						leg.reached = true;
+						leg.nodes = expanded;
+						rebuild(start, child.node, target, leg);
+						return leg;
+					}
+					open.add(child.node);
+				}
+			}
+
 			for (Primitive primitive : primitives) {
 				// Mid-air, the only decision left is where to steer, and a move that runs
 				// until landing already covers that: its yaw tracks the goal every tick.
@@ -252,19 +381,101 @@ public final class Planner {
 		return leg;
 	}
 
+	/**
+	 * Queue order bonus for a recording the real player has landed. It deliberately touches
+	 * only {@code f}, never {@code g}: the reported route length stays the true number of
+	 * ticks, so a plan never claims to be faster than it is.
+	 */
+	private static final double LIBRARY_PREFERENCE = 12.0;
+
+	/** How far a replay may land from where it was recorded before it is thrown away. */
+	private static final double REPLAY_TOLERANCE = 0.25;
+
+	/**
+	 * Replays every recording that fits this state and keeps the ones the simulator agrees
+	 * with. A recording is evidence, not permission: if the replay does not land where it
+	 * was recorded to land, the terrain is not really the same and the search carries on.
+	 */
+	private List<ManeuverChild> libraryChildren(Node node, Vec3d target) {
+		double dx = target.x() - node.state.x;
+		double dz = target.z() - node.state.z;
+		if (dx * dx + dz * dz < 1.0E-6) {
+			return List.of();
+		}
+		double bearing = Math.toDegrees(Math.atan2(-dx, dz));
+
+		var geometry = neon.dev.neonpk.core.lib.Geometry.sample(grid,
+			node.state.x, node.state.y, node.state.z, bearing,
+			neon.dev.neonpk.core.lib.Geometry.DEFAULT_RADIUS,
+			neon.dev.neonpk.core.lib.Geometry.DEFAULT_FORWARD);
+
+		var candidates = library.candidatesFor(geometry, node.state.horizontalSpeed(),
+			node.state.onGround, node.state.sprinting);
+		if (candidates.isEmpty()) {
+			return List.of();
+		}
+
+		List<ManeuverChild> out = new ArrayList<>(candidates.size());
+		for (var maneuver : candidates) {
+			PlayerState next = applyManeuver(node.state, maneuver, bearing, null);
+			if (next == null) {
+				continue;
+			}
+
+			// Did it actually go where the recording says? If not, this is different ground.
+			var entry = maneuver.entry();
+			if (Math.abs(next.x - (node.state.x + entry.dx())) > REPLAY_TOLERANCE
+				|| Math.abs(next.y - (node.state.y + entry.dy())) > REPLAY_TOLERANCE
+				|| Math.abs(next.z - (node.state.z + entry.dz())) > REPLAY_TOLERANCE) {
+				continue;
+			}
+
+			libraryHits++;
+			double elapsed = next.tick - node.state.tick;
+			double g = node.g + elapsed
+				+ damagePenalty(next.damage - node.state.damage)
+				+ safetyPenalty(next);
+			double bonus = maneuver.verifiedInGame() ? LIBRARY_PREFERENCE : LIBRARY_PREFERENCE / 4.0;
+			double f = g + guide.estimateTicks(next, target) * flags.searchWeight - bonus;
+			out.add(new ManeuverChild(
+				new Node(next, node, null, maneuver, bearing, g, f), next));
+		}
+		return out;
+	}
+
+	/** Ticks a recording through the simulator, rotated onto {@code bearing}. */
+	private PlayerState applyManeuver(PlayerState from, neon.dev.neonpk.core.lib.Maneuver maneuver,
+	                                  double bearing, Sink sink) {
+		PlayerState state = from.copy();
+		List<SimInput> inputs = maneuver.replay(bearing);
+
+		for (SimInput input : inputs) {
+			sim.tick(state, input);
+			if (sink != null) {
+				sink.inputs().add(input);
+				sink.states().add(state.copy());
+			}
+			if (!isAcceptable(state)) {
+				return null;
+			}
+		}
+
+		// A recording ends on the landing tick, so anything still airborne did not reproduce.
+		return state.onGround ? state : null;
+	}
+
 	/** The closest the search got, which is the single most useful thing to report. */
 	private static String describe(Node node) {
 		PlayerState s = node.state;
 		return String.format("%.1f %.1f %.1f%s via %s",
-			s.x, s.y, s.z, s.onGround ? "" : " airborne",
-			node.via == null ? "start" : node.via.name());
+			s.x, s.y, s.z, s.onGround ? "" : " airborne", node.edgeName());
 	}
 
 	/** Replays the chain of moves from the start so the plan holds real per-tick inputs. */
 	private void rebuild(PlayerState start, Node goal, Vec3d target, Leg leg) {
-		List<Primitive> chain = new ArrayList<>();
-		for (Node node = goal; node != null && node.via != null; node = node.parent) {
-			chain.add(node.via);
+		List<Node> chain = new ArrayList<>();
+		for (Node node = goal; node != null && node.hasEdge(); node = node.parent) {
+			chain.add(node);
 		}
 		java.util.Collections.reverse(chain);
 
@@ -273,12 +484,16 @@ public final class Planner {
 		PlayerState state = start.copy();
 		state.tick = 0;
 
-		for (Primitive primitive : chain) {
-			PlayerState next = apply(state, primitive, target, new Sink(inputs, states));
+		for (Node step : chain) {
+			Sink sink = new Sink(inputs, states);
+			PlayerState next = step.via != null
+				? apply(state, step.via, target, sink)
+				: applyManeuver(state, step.viaManeuver, step.bearing, sink);
 			if (next == null) {
 				// Cannot happen: the same call succeeded during the search, and the
 				// simulator is deterministic. Guard anyway rather than ship a silent desync.
-				throw new IllegalStateException("NeonPK: replaying the plan diverged at " + primitive);
+				throw new IllegalStateException(
+					"NeonPK: replaying the plan diverged at " + step.edgeName());
 			}
 			state = next;
 		}

@@ -97,6 +97,26 @@ public final class Primitives {
 			}
 		}
 
+		// ---- momentum preparation
+		// A hard jump often needs a run-up rather than the straight line between two
+		// checkpoints: back off the ledge, turn round, and come at it with speed. Without
+		// these the search can only ever approach a gap from wherever it happens to stand,
+		// and a four-block jump from a standstill is not possible at all.
+		for (int ticks : new int[] { 2, 4, 8 }) {
+			// Walking away from the goal to make room for a run-up. Yaw still tracks the
+			// goal, so "backward" is genuinely retreating from it.
+			add(out, "backoff", Primitive.BACKWARD, (byte) 0, 0, ticks, Kind.HOLD, true);
+			if (flags.allowSprint) {
+				// Turning right round and sprinting away, which is how you gain the most
+				// room on a short platform.
+				add(out, "runup", (byte) (Primitive.FORWARD | Primitive.SPRINT), (byte) 0,
+					180, ticks, Kind.HOLD, true);
+			}
+			// Sidestepping, for lining up a jump whose landing is off the direct line.
+			add(out, "strafe-left", Primitive.LEFT, (byte) 0, 0, ticks, Kind.HOLD, true);
+			add(out, "strafe-right", Primitive.RIGHT, (byte) 0, 0, ticks, Kind.HOLD, true);
+		}
+
 		// Letting go: needed to bleed off speed before a short jump, and to wait out a tick.
 		for (int ticks : new int[] { 1, 2, 4 }) {
 			add(out, "coast", NONE, (byte) 0, 0, ticks, Kind.HOLD, false);

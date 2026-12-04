@@ -4,12 +4,10 @@ import neon.dev.neonpk.client.capture.WorldCapture;
 import neon.dev.neonpk.client.exec.Executor;
 import neon.dev.neonpk.client.freecam.Freecam;
 import neon.dev.neonpk.client.render.RouteRenderer;
-import neon.dev.neonpk.client.train.TrainingJob;
-import neon.dev.neonpk.core.agent.Mlp;
-import neon.dev.neonpk.core.agent.NnGuide;
+import neon.dev.neonpk.client.train.PracticeJob;
 import neon.dev.neonpk.core.config.Flags;
+import neon.dev.neonpk.core.lib.ManeuverLibrary;
 import neon.dev.neonpk.core.plan.GeometricGuide;
-import neon.dev.neonpk.core.plan.Guide;
 import neon.dev.neonpk.core.plan.Plan;
 import neon.dev.neonpk.core.plan.Planner;
 import neon.dev.neonpk.core.route.Checkpoint;
@@ -57,8 +55,9 @@ public final class Session {
 	private List<String> trainingArguments;
 	private PlayerState trainingStart;
 
-	private Mlp network;
-	private boolean networkLoadAttempted;
+	private ManeuverLibrary library;
+	private String librarySource = "not loaded yet";
+	private boolean libraryLoadAttempted;
 
 	private Plan plan;
 	private Executor executor;
@@ -95,43 +94,47 @@ public final class Session {
 		return plan;
 	}
 
-	/** The guide the planner will use, falling back to the geometric one. */
-	public Guide guideFor(BlockGrid grid) {
-		if (!flags.useNn) {
-			return new GeometricGuide();
-		}
-		Mlp loaded = network();
-		if (loaded == null) {
-			return new GeometricGuide();
-		}
-		try {
-			return new NnGuide(loaded, grid);
-		} catch (IllegalArgumentException e) {
-			// Weights saved by an older build whose feature layout has since changed.
-			// Planning with the plain heuristic is far better than refusing to run.
-			Chat.warn("the saved weights do not fit this version (" + e.getMessage()
-				+ "), using the geometric heuristic; retrain with %pk train");
-			network = null;
-			return new GeometricGuide();
-		}
-	}
-
-	public Mlp network() {
-		if (!networkLoadAttempted) {
-			networkLoadAttempted = true;
+	/**
+	 * The manoeuvre library, loaded once and kept.
+	 *
+	 * <p>A library that cannot be read is reported and then ignored: searching from scratch
+	 * is slower but correct, whereas refusing to plan would make a bad file fatal.
+	 */
+	public ManeuverLibrary library() {
+		if (!libraryLoadAttempted) {
+			libraryLoadAttempted = true;
 			try {
-				network = Storage.loadWeights();
+				Storage.LoadedLibrary loaded = Storage.loadLibrary();
+				library = loaded.library();
+				librarySource = loaded.source();
+				ManeuverLibrary.LoadReport report = loaded.report();
+				if (report.degraded()) {
+					Chat.warn("manoeuvre library: " + report.loaded() + " loaded, "
+						+ report.skipped() + " dropped"
+						+ (report.note().isEmpty() ? "" : " - " + report.note()));
+				}
+			} catch (UnsupportedOperationException e) {
+				// Written by a newer build: guessing at the fields would be worse than this.
+				Chat.error("manoeuvre library refused: " + e.getMessage());
+				library = new ManeuverLibrary();
+				librarySource = "refused, planning without it";
 			} catch (IOException e) {
-				Chat.warn("could not read the trained weights: " + e.getMessage());
-				network = null;
+				Chat.warn("could not read the manoeuvre library: " + e.getMessage());
+				library = new ManeuverLibrary();
+				librarySource = "unreadable, planning without it";
 			}
 		}
-		return network;
+		return library;
 	}
 
-	public void network(Mlp network) {
-		this.network = network;
-		this.networkLoadAttempted = true;
+	public String librarySource() {
+		return librarySource;
+	}
+
+	/** Forces a reload, for after practice has written new manoeuvres. */
+	public void forgetLibrary() {
+		libraryLoadAttempted = false;
+		library = null;
 	}
 
 	// ------------------------------------------------------------- marking
@@ -150,7 +153,7 @@ public final class Session {
 			Chat.error("join a world first");
 			return;
 		}
-		if (phase != Phase.IDLE || TrainingJob.isRunning()) {
+		if (phase != Phase.IDLE || PracticeJob.isRunning()) {
 			Chat.warn("already busy; %pk stop first");
 			return;
 		}
@@ -181,16 +184,9 @@ public final class Session {
 		warnAboutSettings(minecraft);
 	}
 
-	/** Things that would silently desync a run, worth saying before it happens. */
+	/** Says up front what would make a plan invalid, rather than after the bot has fallen. */
 	private void warnAboutSettings(Minecraft minecraft) {
-		if (minecraft.options.autoJump().get()) {
-			Chat.warn("auto-jump is on; it is not simulated and will desync the run. "
-				+ "Turn it off in Controls.");
-		}
-		if (minecraft.player != null && minecraft.player.getFoodData().getFoodLevel() <= 6
-			&& !minecraft.player.getAbilities().mayfly) {
-			Chat.warn("food is below 7, so the player cannot sprint and the plan will not match");
-		}
+		Preflight.report(Preflight.check(minecraft, flags), "run");
 	}
 
 	/** Left click while marking: add the aimed block as a checkpoint. */
@@ -236,21 +232,48 @@ public final class Session {
 
 		Freecam.disable();
 		if (trainingArguments != null) {
-			List<String> arguments = trainingArguments;
 			PlayerState start = trainingStart;
 			trainingArguments = null;
 			trainingStart = null;
 			phase = Phase.IDLE;
-			try {
-				TrainingJob.start(arguments, start);
-			} catch (RuntimeException e) {
-				Chat.error("could not start training: " + e.getMessage());
-			}
+			startPractice(start);
 		} else {
 			Chat.good("finish marked, " + route.size() + " checkpoints. planning...");
 			startPlanning();
 		}
 		return true;
+	}
+
+	/**
+	 * Captures the marked course and hands it to practice.
+	 *
+	 * <p>The capture happens here, on the main thread, because reading block states off the
+	 * live world from a worker is a data race. Everything after this point works from the
+	 * immutable grid.
+	 */
+	private void startPractice(PlayerState start) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.level == null || start == null) {
+			Chat.error("lost the world while marking");
+			return;
+		}
+
+		route.retolerance(flags.tolerance);
+		List<Checkpoint> checkpoints = List.copyOf(route.checkpoints());
+
+		BlockGrid grid;
+		try {
+			grid = WorldCapture.around(minecraft.level, start.x, start.y, start.z, checkpoints);
+		} catch (WorldCapture.TooBigException e) {
+			Chat.error(e.getMessage());
+			return;
+		}
+
+		try {
+			PracticeJob.start(grid, start, checkpoints, flags);
+		} catch (RuntimeException e) {
+			Chat.error("could not start practice: " + e.getMessage());
+		}
 	}
 
 	public void undo() {
@@ -266,7 +289,7 @@ public final class Session {
 
 	/** Captures the world and kicks off the search on a worker thread. */
 	public void startPlanning() {
-		if (TrainingJob.isRunning()) {
+		if (PracticeJob.isRunning()) {
 			Chat.warn("wait for training to finish, or %pk train stop");
 			return;
 		}
@@ -293,6 +316,15 @@ public final class Session {
 			return;
 		}
 
+		// Re-checked here rather than only at marking time: the player may have eaten,
+		// mounted a boat or picked up an effect while clicking out the route.
+		Flags checked = flags.copy();
+		if (!Preflight.report(Preflight.check(minecraft, checked), "plan this route")) {
+			phase = Phase.IDLE;
+			return;
+		}
+		flags = checked;
+
 		route.retolerance(flags.tolerance);
 
 		BlockGrid grid;
@@ -315,7 +347,8 @@ public final class Session {
 
 		Flags runFlags = flags.copy();
 		List<Checkpoint> legs = List.copyOf(checkpoints);
-		Planner planner = new Planner(new PlayerSim(grid), runFlags, guideFor(grid));
+		Planner planner = new Planner(new PlayerSim(grid), runFlags, new GeometricGuide(),
+			library());
 
 		pendingPlan = null;
 		planError = null;
@@ -366,11 +399,36 @@ public final class Session {
 		phase = Phase.RUNNING;
 	}
 
+	/**
+	 * F10: give the keyboard back this instant.
+	 *
+	 * <p>Separate from {@link #stop} because it must work from any phase and must never be
+	 * the thing that throws. Releasing the executor is what actually returns control, so it
+	 * happens first and unconditionally.
+	 */
+	public void panicStop() {
+		if (executor != null) {
+			try {
+				executor.release();
+			} catch (RuntimeException ignored) {
+				// Nothing useful to do; the point is that the keys are let go.
+			}
+			executor = null;
+		}
+		boolean wasBusy = phase != Phase.IDLE || PracticeJob.isRunning();
+		stop("F10");
+		if (wasBusy) {
+			Chat.warn("stopped by F10, you have control");
+		} else {
+			Chat.info("nothing was running");
+		}
+	}
+
 	public void stop(String reason) {
 		trainingArguments = null;
 		trainingStart = null;
-		if (TrainingJob.isRunning()) {
-			TrainingJob.stop();
+		if (PracticeJob.isRunning()) {
+			PracticeJob.stop();
 		}
 		if (executor != null) {
 			executor.release();
@@ -418,9 +476,11 @@ public final class Session {
 			executor.onClientTick();
 
 			switch (executor.status()) {
-				case RUNNING -> Chat.overlay(String.format("NeonPK %d/%d  cp %d/%d  drift %.2f",
-					executor.tick(), executor.totalTicks(),
-					executor.checkpointsReached(), route.size(), executor.drift()));
+				case RUNNING -> Chat.overlay(String.format(
+					"NeonPK RUN %.1fs / %.1fs | checkpoint %d/%d | drift %.2f",
+					executor.tick() / 20.0, executor.totalTicks() / 20.0,
+					Math.min(executor.checkpointsReached() + 1, route.size()), route.size(),
+					executor.drift()));
 				case FINISHED -> {
 					Chat.good("finished: " + executor.message());
 					executor.release();
@@ -464,18 +524,24 @@ public final class Session {
 	public void onRenderTick(Minecraft minecraft) {
 		if (phase == Phase.MARKING) {
 			Chat.overlay((trainingArguments == null ? "NeonPK RUN" : "NeonPK TRAIN")
-				+ " | left: checkpoint | right: "
-				+ (trainingArguments == null ? "run" : "train") + " | " + route.size() + " checkpoints");
-		} else if (TrainingJob.isRunning()) {
-			Chat.overlay("NeonPK TRAIN | " + TrainingJob.describe());
+				+ " | left click: checkpoint | right click: "
+				+ (trainingArguments == null ? "run" : "practise")
+				+ " | Z undo | C cancel | " + route.size() + " marked");
+		} else if (PracticeJob.isRunning()) {
+			Chat.overlay(PracticeJob.overlay());
 		}
-		if (route.isEmpty() && plan == null) {
+
+		// While practising, the plan being attempted is the interesting one; the session's
+		// own last plan is stale.
+		Plan drawn = PracticeJob.isRunning() ? PracticeJob.activePlan() : plan;
+		if (route.isEmpty() && drawn == null) {
 			return;
 		}
 
 		int reached = executor == null ? 0 : executor.checkpointsReached();
-		boolean showPath = flags.debug || phase == Phase.RUNNING || flags.dryRun;
-		RouteRenderer.emit(minecraft, route, plan, reached, showPath);
+		boolean showPath = flags.debug || phase == Phase.RUNNING || flags.dryRun
+			|| PracticeJob.isRunning();
+		RouteRenderer.emit(minecraft, route, drawn, reached, showPath);
 
 		if (phase == Phase.MARKING) {
 			BlockHitResult hit = aimedBlock(minecraft);

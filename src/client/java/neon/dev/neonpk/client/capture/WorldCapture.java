@@ -148,6 +148,9 @@ public final class WorldCapture {
 		if (bounciness > 0.0F) {
 			flags |= BlockProps.FLAG_BOUNCY;
 		}
+		if (state.is(Blocks.SCAFFOLDING)) {
+			flags |= BlockProps.FLAG_SCAFFOLDING;
+		}
 		if (state.is(Blocks.COBWEB)) {
 			flags |= BlockProps.FLAG_STICKY_WEB;
 		}

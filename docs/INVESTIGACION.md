@@ -1,0 +1,161 @@
+# Investigación previa (§11 del encargo)
+
+Fecha: 2026-12-04. Todo lo de aquí está comprobado contra fuentes, no asumido.
+
+---
+
+## 1. Baritone
+
+**Repositorio evaluado:** `MeteorDevelopment/baritone`, LGPL-3.0.
+Cadena de forks: `cabaletta/baritone` → `wagyourtail/baritone` → `MeteorDevelopment/baritone`.
+
+### ¿Está mantenido para 26.2?
+
+**Sí.** Hay ramas `26.1`, `26.2` y `26.3`, y la rama por defecto es `26.3`
+(último push al repositorio: 2026-10-17). **El README que se consultó estaba
+desactualizado**: hablaba de 1.12–1.15, pero las ramas reales llegan a 26.3.
+Ese punto del encargo queda confirmado: el README no es fuente fiable aquí.
+
+### ¿Qué movimientos cubre de verdad?
+
+Paquete `baritone.pathing.movement.movements` en la rama `26.2` — ocho clases:
+`MovementTraverse`, `MovementAscend`, `MovementDescend`, `MovementDiagonal`,
+`MovementPillar`, `MovementFall`, `MovementDownward`, `MovementParkour`.
+
+El único relevante para parkour es `MovementParkour`. Leído completo, sus límites
+son estructurales, no ajustables por configuración:
+
+- **Solo direcciones cardinales.** La firma es `cost(context, x, y, z, Direction dir, res)`
+  y `dir` recorre las cuatro caras horizontales. No existe el salto diagonal ni un
+  yaw arbitrario.
+- **Solo distancias enteras de 2 a 4 bloques.** `maxJump = 4` con sprint, `3` sin
+  sprint, `2` desde `soul_sand`. El bucle es `for (int i = 2; i <= maxJump; i++)`.
+- **Se niega a saltar desde una losa, una escalera de bloque o un bloque trepable:**
+
+  ```java
+  if (MovementHelper.isClimbable(standingOn.getBlock())
+      || standingOn.getBlock() instanceof StairBlock
+      || MovementHelper.isBottomSlab(standingOn)) {
+      return;
+  }
+  ```
+
+  Esto por sí solo lo descarta para los mapas del usuario, que están construidos
+  con `smooth_quartz_slab`, `quartz_slab` y `smooth_stone_slab`.
+- **El ascenso con salto exige sprint y `i <= 3`.**
+- **No modela momentum.** Lo dice el propio código:
+
+  ```java
+  // since we don't really know anything about momentum, it suffices to say
+  // Parkour can only be canceled on the 0th tick
+  ```
+
+  y los costes son literalmente a ojo:
+
+  ```java
+  case 2: return WALK_ONE_BLOCK_COST * 2; // IDK LOL
+  ```
+- **La ejecución es reactiva, no simulada.** `updateState` pulsa salto cuando
+  `playerFeet != src` y corrige con umbrales ad-hoc (`distFromStart < 0.7`,
+  `position().y - playerFeet().getY() < 0.094`). No hay predicción tick a tick.
+
+### Decisión
+
+**No se integra.** Baritone es un caminante de terreno con granularidad de bloque
+y solo en ejes cardinales; no es un solver de parkour y no puede ni intentar lo que
+NeonPK necesita (aterrizajes con precisión sub-bloque, yaw libre, preparación de
+momentum, salida desde losas). Integrarlo significaría sustituir simulación exacta
+por costes «IDK LOL».
+
+**Se usa solo como referencia conceptual**, sin copiar código, por lo que no se
+deriva obra y las obligaciones de la LGPL-3.0 no se activan más allá de la
+atribución que deja este documento. (Ambos proyectos son LGPL-3.0 de todos modos,
+así que sería compatible si en el futuro se copiara algo.)
+
+Dos ideas que sí merece la pena retener de su diseño:
+
+1. **Movimiento = arista con precondición y coste.** NeonPK ya lo hace con
+   `Primitive`, que además es más general porque la arista se simula.
+2. **`checkOvershootSafety`**: comprobar los bloques *más allá* del aterrizaje,
+   porque el jugador va a deslizarse hacia ellos. NeonPK **no** hacía esto; es una
+   carencia real detectada gracias a leer Baritone.
+
+---
+
+## 2. Otras soluciones de parkour automático
+
+Buscadas en Modrinth y CurseForge. **Ninguna resuelve parkour simulando física
+tick a tick**, así que no hay catálogo de maniobras que reutilizar:
+
+| Mod | Qué es realmente |
+|---|---|
+| **Auto Parkour** (Modrinth, hasta 26.1.2) | Auto-salto reactivo al llegar al borde de un bloque. Su propia descripción no garantiza que el salto salga bien. No planifica. |
+| **Better Auto Jump** | Mejora del auto-jump vanilla. Reactivo. |
+| **Kine**, **HELM** | Pathfinders tipo Baritone («a better Baritone»). Heredan las limitaciones de arriba. |
+| **ParCool!**, **Parkour+**, **Warframe Parkour** | Añaden mecánicas de movimiento *nuevas* al juego. No son solvers y además cambian la física, lo que los hace incompatibles con el objetivo de parkour vanilla. |
+
+Conclusión: el enfoque de NeonPK no duplica trabajo existente. El catálogo de
+maniobras hay que construirlo aquí.
+
+---
+
+## 3. Física de 26.2 verificada contra el código decompilado
+
+Hecho con las fuentes de `./gradlew genSources`
+(`.gradle/loom-cache/minecraftMaven/.../26.2-sources.jar`).
+
+### Lo que ya era correcto
+
+- `LocalPlayer.modifyInput` + `modifyInputSpeedForSquareMovement`: el 0.98, el
+  factor `Attributes.SNEAKING_SPEED` y el escalado `distanceToUnitSquare` al
+  cuadrado unidad coinciden **exactamente** con `PlayerSim.applyInput`.
+- `getFrictionInfluencedSpeed`: `blockFriction > 0.6 ? speed * (0.21600002F / f³) : speed`. Idéntico.
+- `handleRelativeFrictionAndCalculateMovement`: orden `moveRelative` →
+  `handleOnClimbable` → `move` → `0.2` si trepable y colisión/salto → gravedad.
+  El orden de `PlayerSim.travelInAir` coincide.
+- Dragado de aire: horizontal `0.91`, vertical `0.98` (`omnidirectionalAirMover()`
+  es falso para un jugador normal). Correcto.
+- `maxUpStep` = atributo `STEP_HEIGHT` = 0.6. Correcto.
+- El desfase de un tick en `wasShiftKeyDown` / `hasForwardImpulse`: se leen antes
+  de `input.tick()`. `PlayerSim` ya lo hacía bien con `prevShift` /
+  `prevForwardImpulse`.
+- `hasForwardImpulse()` es `moveVector.y > 1e-5`, equivalente a
+  `forward && !backward` con entrada de teclado.
+
+### Tres fallos reales encontrados y corregidos
+
+1. **Aceleración en el aire con sprint.** `Player.getFlyingSpeed()` sobreescribe la
+   de `LivingEntity`:
+
+   ```java
+   return this.isSprinting() ? 0.025999999F : 0.02F;
+   ```
+
+   `PlayerSim` usaba `0.02F` siempre. **Medido: el alcance de un salto con sprint
+   pasa de 3.337 a 3.629 bloques, un error de 0.292 bloques (~8.8%) en cada salto
+   corriendo.** El `DRIFT_LIMIT` del ejecutor es 0.35, así que un solo salto ya
+   dejaba la ejecución al borde de declararse desincronizada, y dos seguidos la
+   rompían. Esto por sí solo explicaría que una ruta simulada correcta falle en el
+   juego. Fijado en `AirControlTest`.
+
+2. **`crouching` iba un tick adelantado.** `LocalPlayer.aiStep` calcula
+   `this.crouching` a partir de `isShiftKeyDown()`, que lee `input.keyPresses`
+   **antes** de `this.input.tick()`. Es decir, el agachado responde a la tecla con
+   un tick de retraso. `PlayerSim` usaba la tecla del tick actual. Ese tick es
+   justo la diferencia entre que el *back-off* de borde se aplique en el tick del
+   aterrizaje o en el siguiente.
+
+3. **No se modelaba el agachado forzado.** La condición real es
+
+   ```java
+   crouching = ... canFit(CROUCHING) && (isShiftKeyDown() || !canFit(STANDING))
+   ```
+
+   Sin la segunda mitad, el simulador paseaba a un jugador de 1.8 de alto por un
+   túnel de 1.5. Relevante porque los mapas del usuario usan losas como techo.
+
+### Pendiente de comprobar dentro del juego
+
+Nada de lo anterior sustituye a `%pk verify`. Las correcciones están validadas
+contra el **código fuente** de 26.2 y contra los tests, no contra el juego en
+marcha. La desviación real sigue sin medirse.

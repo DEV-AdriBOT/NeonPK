@@ -1,26 +1,24 @@
 package neon.dev.neonpk.client;
 
-import neon.dev.neonpk.core.agent.Mlp;
+import neon.dev.neonpk.core.lib.ManeuverLibrary;
 import neon.dev.neonpk.core.route.Route;
 import net.fabricmc.loader.api.FabricLoader;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
-/** Where routes and trained weights live: {@code config/neonpk/}. */
+/** Where routes and the manoeuvre library live: {@code config/neonpk/}. */
 public final class Storage {
 
 	private static final String ROUTE_SUFFIX = ".route";
-	private static final String WEIGHTS_FILE = "weights.bin";
+	/** Also the name inside the JAR, so the export task has one thing to copy. */
+	public static final String LIBRARY_FILE = "maneuvers.neonpk";
 
 	private Storage() {
 	}
@@ -33,8 +31,8 @@ public final class Storage {
 		return directory().resolve("routes");
 	}
 
-	public static Path weightsFile() {
-		return directory().resolve(WEIGHTS_FILE);
+	public static Path libraryFile() {
+		return directory().resolve(LIBRARY_FILE);
 	}
 
 	/** Rejects anything that could escape the routes directory. */
@@ -83,34 +81,47 @@ public final class Storage {
 		return names;
 	}
 
-	public static void saveWeights(Mlp network) throws IOException {
-		Path path = weightsFile();
+	public static void saveLibrary(ManeuverLibrary library) throws IOException {
+		Path path = libraryFile();
 		Files.createDirectories(path.getParent());
-		try (DataOutputStream out = new DataOutputStream(
-			new BufferedOutputStream(Files.newOutputStream(path)))) {
-			network.write(out);
-		}
+		// Write beside the target and move into place, so a crash mid-save cannot leave a
+		// half-written library where a whole one used to be.
+		Path temporary = path.resolveSibling(LIBRARY_FILE + ".tmp");
+		Files.writeString(temporary, library.serialize(), StandardCharsets.UTF_8);
+		Files.move(temporary, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+	}
+
+	/** Where a library came from, so {@code %pk status} can say which one is in use. */
+	public record LoadedLibrary(ManeuverLibrary library, String source,
+	                            ManeuverLibrary.LoadReport report) {
 	}
 
 	/**
-	 * Instance-local weights override the model shipped in a trained JAR. A new installation
-	 * can use the bundled model without copying a config directory or any training worlds.
+	 * Loads the manoeuvre library, preferring the instance's own.
+	 *
+	 * <p>Local wins over the copy bundled in the JAR on purpose: the point of exporting a
+	 * trained JAR is to carry a starting set to another installation, and that must not
+	 * shadow whatever has been practised since.
 	 */
-	public static Mlp loadWeights() throws IOException {
-		Path path = weightsFile();
+	public static LoadedLibrary loadLibrary() throws IOException {
+		ManeuverLibrary library = new ManeuverLibrary();
+
+		Path path = libraryFile();
 		if (Files.exists(path)) {
-			try (DataInputStream in = new DataInputStream(
-				new BufferedInputStream(Files.newInputStream(path)))) {
-				return Mlp.read(in);
+			String text = Files.readString(path, StandardCharsets.UTF_8);
+			return new LoadedLibrary(library, path.toString(),
+				ManeuverLibrary.deserialize(text, library));
+		}
+
+		try (InputStream bundled =
+			     Storage.class.getResourceAsStream("/assets/neonpk/" + LIBRARY_FILE)) {
+			if (bundled == null) {
+				return new LoadedLibrary(library, "nothing trained yet",
+					new ManeuverLibrary.LoadReport(0, 0, ManeuverLibrary.FORMAT_VERSION, ""));
 			}
-		}
-		InputStream bundled = Storage.class.getResourceAsStream("/assets/neonpk/weights.bin");
-		if (bundled == null) {
-			return null;
-		}
-		try (DataInputStream in = new DataInputStream(
-			new BufferedInputStream(bundled))) {
-			return Mlp.read(in);
+			String text = new String(bundled.readAllBytes(), StandardCharsets.UTF_8);
+			return new LoadedLibrary(library, "bundled in the JAR",
+				ManeuverLibrary.deserialize(text, library));
 		}
 	}
 }

@@ -41,8 +41,8 @@ public final class Flags {
 	public int nodeBudget = 150_000;
 	/** Wall-clock cap per leg, so a hopeless checkpoint fails fast instead of hanging. */
 	public int timeBudgetMs = 4000;
-	/** Use the trained network to guide the search. */
-	public boolean useNn = true;
+	/** Reuse verified manoeuvres from the library instead of searching from scratch. */
+	public boolean useLibrary = true;
 	/** Plan and draw the route, but do not move the player. */
 	public boolean dryRun = false;
 	public boolean debug = false;
@@ -55,6 +55,11 @@ public final class Flags {
 	 * of route quality for a large speedup.
 	 */
 	public double searchWeight = 1.6;
+	/**
+	 * The y below which a practice attempt counts as failed. NaN derives it from the course,
+	 * which is right for the usual case of a course built over the void.
+	 */
+	public double practiceFloor = Double.NaN;
 
 	public Flags copy() {
 		Flags copy = new Flags();
@@ -66,12 +71,13 @@ public final class Flags {
 		copy.tolerance = tolerance;
 		copy.nodeBudget = nodeBudget;
 		copy.timeBudgetMs = timeBudgetMs;
-		copy.useNn = useNn;
+		copy.useLibrary = useLibrary;
 		copy.dryRun = dryRun;
 		copy.debug = debug;
 		copy.legTimeout = legTimeout;
 		copy.retries = retries;
 		copy.searchWeight = searchWeight;
+		copy.practiceFloor = practiceFloor;
 		return copy;
 	}
 
@@ -130,8 +136,8 @@ public final class Flags {
 			f -> f.objective == Objective.SAFE);
 		bool("sprint", "allow sprinting", (f, v) -> f.allowSprint = v, f -> f.allowSprint);
 		bool("sneak", "allow sneaking at ledges", (f, v) -> f.allowSneak = v, f -> f.allowSneak);
-		bool("nn", "let the trained network guide the search",
-			(f, v) -> f.useNn = v, f -> f.useNn);
+		bool("library", "reuse verified manoeuvres whose entry conditions match",
+			(f, v) -> f.useLibrary = v, f -> f.useLibrary);
 		bool("dry", "plan and draw the route without moving",
 			(f, v) -> f.dryRun = v, f -> f.dryRun);
 		bool("debug", "show search statistics and draw the planned path",
@@ -143,6 +149,8 @@ public final class Flags {
 			(f, v) -> f.tolerance = v, f -> f.tolerance);
 		number("weight", "<factor>", "A* heuristic weight; 1.0 is optimal but slow",
 			(f, v) -> f.searchWeight = v, f -> f.searchWeight);
+		number("floor", "<y>", "practice counts an attempt failed below this y (auto by default)",
+			(f, v) -> f.practiceFloor = v, f -> f.practiceFloor);
 
 		integer("budget", "<nodes>", "search nodes per leg before giving up",
 			(f, v) -> f.nodeBudget = v, f -> f.nodeBudget);
@@ -272,6 +280,10 @@ public final class Flags {
 	}
 
 	private static String trim(double value) {
+		if (Double.isNaN(value)) {
+			// NaN is how "work it out from the course" is spelled internally; do not show it.
+			return "auto";
+		}
 		return value == Math.floor(value) && !Double.isInfinite(value)
 			? String.valueOf((long) value)
 			: String.valueOf(value);
