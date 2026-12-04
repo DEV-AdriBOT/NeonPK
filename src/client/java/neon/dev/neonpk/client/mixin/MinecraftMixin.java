@@ -21,33 +21,45 @@ public class MinecraftMixin {
 
 	@Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
 	private void neonpk$onLeftClick(CallbackInfoReturnable<Boolean> info) {
-		if (Session.get().onMarkClick()) {
-			info.setReturnValue(false);
-		} else if (Freecam.isEnabled()) {
+		if (Session.get().onMarkClick() || blocked()) {
 			info.setReturnValue(false);
 		}
 	}
 
 	@Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
 	private void neonpk$onRightClick(CallbackInfo info) {
-		if (Session.get().onFinishClick() || Freecam.isEnabled()) {
+		if (Session.get().onFinishClick() || blocked()) {
 			info.cancel();
 		}
 	}
 
 	@Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)
 	private void neonpk$onHoldLeftClick(boolean attacking, CallbackInfo info) {
-		// Holding the button down must not start mining through the camera.
-		if (Freecam.isEnabled()) {
+		// Holding the button down must not start mining through the camera, nor break the
+		// course out from under a running plan.
+		if (blocked()) {
 			info.cancel();
 		}
 	}
 
 	@Inject(method = "pickBlockOrEntity", at = @At("HEAD"), cancellable = true)
 	private void neonpk$onPickBlock(CallbackInfo info) {
-		if (Freecam.isEnabled()) {
+		if (blocked()) {
 			info.cancel();
 		}
+	}
+
+	/**
+	 * Whether a click must not reach the world.
+	 *
+	 * <p>This covers the whole session, not just freecam. The right click that marks the
+	 * finish is normally still held when freecam turns off a frame later, and the game
+	 * repeats item use while the button is down — so the bot would place a block into its own
+	 * landing before it had taken a step. The plan is computed against the captured world, so
+	 * any block placed or broken during a run invalidates it.
+	 */
+	private static boolean blocked() {
+		return Freecam.isEnabled() || Session.get().isBusy();
 	}
 
 	@Inject(method = "disconnect*", at = @At("HEAD"))

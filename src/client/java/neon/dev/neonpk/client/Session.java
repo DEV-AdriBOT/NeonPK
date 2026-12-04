@@ -78,6 +78,19 @@ public final class Session {
 		return phase;
 	}
 
+	/**
+	 * Whether the mod is doing something that the world must not change under.
+	 *
+	 * <p>Used to keep clicks from reaching the world: the right click that confirms the
+	 * finish is usually still held when freecam turns off, and that places a block exactly
+	 * where the bot is about to jump. The plan was computed against the world as captured, so
+	 * a single block appearing is enough to desync the run — which is precisely what happened
+	 * the first time this was tried.
+	 */
+	public boolean isBusy() {
+		return phase != Phase.IDLE || PracticeJob.isRunning();
+	}
+
 	public Route route() {
 		return route;
 	}
