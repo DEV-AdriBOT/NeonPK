@@ -223,7 +223,8 @@ public final class Verifier {
 
 		for (int i = 1; i < samples.size(); i++) {
 			Sample sample = samples.get(i);
-			sim.tick(state, sample.input);
+			// Same split pairing as the single-step check: this tick's keys, last tick's yaw.
+			sim.tick(state, inputForStep(samples.get(i - 1), sample));
 
 			double dx = state.x - sample.x;
 			double dy = state.y - sample.y;
@@ -278,7 +279,7 @@ public final class Verifier {
 			Sample after = samples.get(i + 1);
 
 			before.applyTo(state);
-			sim.tick(state, after.input());
+			sim.tick(state, inputForStep(before, after));
 
 			double dx = state.x - after.x();
 			double dy = state.y - after.y();
@@ -368,6 +369,31 @@ public final class Verifier {
 		} else if (bad > 0 && collided == bad) {
 			Chat.line("every one involves hitting a wall, so the bug is in collision resolution");
 		}
+	}
+
+	/**
+	 * The input that actually drove the step from {@code before} to {@code after}.
+	 *
+	 * <p>Keys and yaw are sampled at different points in the frame, so they pair differently
+	 * and bundling them from one sample is necessarily wrong for one of them:
+	 *
+	 * <ul>
+	 *   <li>{@code ClientInput.tick()} runs <i>inside</i> the player tick, so the keys a tick
+	 *       used are only visible at the start of the <i>next</i> tick — they come from
+	 *       {@code after}.</li>
+	 *   <li>{@code MouseHandler.handleAccumulatedMovement()} is called from
+	 *       {@code Minecraft.runTick}, in the render section <i>after</i> the tick loop, so
+	 *       the yaw a tick used is still in place at the start of that same tick — it comes
+	 *       from {@code before}.</li>
+	 * </ul>
+	 *
+	 * <p>Taking the yaw from {@code after} shows up only while the mouse is moving, only in
+	 * the horizontal error, and never in the vertical one — which is exactly the signature
+	 * the recordings showed, and why a bot-driven run, where the yaw is set outright and no
+	 * mouse is involved, reported zero drift.
+	 */
+	private static SimInput inputForStep(Sample before, Sample after) {
+		return after.input().withYaw(before.input().yaw());
 	}
 
 	/** The block the movement code reads friction from: {@code getOnPos(0.500001f)}. */
