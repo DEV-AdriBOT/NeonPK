@@ -51,4 +51,4 @@ def set_spawn(world, x, y, z):
              ', cleared %d playerdata' % removed if removed else ''))
 
 for w in sys.argv[1:]:
-    set_spawn(w, 12, 72, 7)
+    set_spawn(w, 38, 75, 39)
