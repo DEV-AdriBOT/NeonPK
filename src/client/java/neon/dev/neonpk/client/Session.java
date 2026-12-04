@@ -534,6 +534,14 @@ public final class Session {
 		// While practising, the plan being attempted is the interesting one; the session's
 		// own last plan is stale.
 		Plan drawn = PracticeJob.isRunning() ? PracticeJob.activePlan() : plan;
+
+		// Nothing is drawn once the session is idle. The checkpoints are still remembered,
+		// so %pk run replays them, but leaving them lit up after a run has finished or
+		// failed just litters the world with markers that no key makes go away.
+		boolean active = phase != Phase.IDLE || PracticeJob.isRunning();
+		if (!active && !flags.debug) {
+			return;
+		}
 		if (route.isEmpty() && drawn == null) {
 			return;
 		}

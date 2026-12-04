@@ -5,8 +5,11 @@
 	"client": [
 		"CameraMixin",
 		"ChatScreenMixin",
+		"CommandSuggestionsMixin",
+		"LevelExtractorMixin",
 		"LocalPlayerMixin",
-		"MinecraftMixin"
+		"MinecraftMixin",
+		"MouseHandlerMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

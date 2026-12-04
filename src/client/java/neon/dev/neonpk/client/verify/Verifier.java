@@ -33,6 +33,22 @@ public final class Verifier {
 		/** Copies the recorded state into a simulator state, for the single-step check. */
 		PlayerState toState() {
 			PlayerState state = new PlayerState();
+			applyTo(state);
+			return state;
+		}
+
+		/**
+		 * Overwrites only what the game actually reports, leaving the simulator's own
+		 * bookkeeping alone.
+		 *
+		 * <p>{@code noJumpDelay}, {@code sprintTriggerTime} and the previous tick's keys are
+		 * not readable from {@link net.minecraft.client.player.LocalPlayer}, so resetting
+		 * them every step would be inventing state. In particular a fresh
+		 * {@code noJumpDelay} of 0 lets the simulator jump again during the game's ten-tick
+		 * cooldown, which then applies ground acceleration where the game applies the much
+		 * smaller air acceleration — and that is a measurement artefact, not a physics bug.
+		 */
+		void applyTo(PlayerState state) {
 			state.x = x;
 			state.y = y;
 			state.z = z;
@@ -43,7 +59,6 @@ public final class Verifier {
 			state.sprinting = sprinting;
 			state.crouching = crouching;
 			state.yaw = input.yaw();
-			return state;
 		}
 
 		double horizontalSpeed() {
@@ -238,11 +253,15 @@ public final class Verifier {
 		double total = 0.0;
 		int counted = 0;
 
+		// One state carried across the whole recording: the observable fields are snapped
+		// back to the game every tick, the hidden bookkeeping is allowed to evolve.
+		PlayerState state = samples.get(0).toState();
+
 		for (int i = 0; i + 1 < samples.size(); i++) {
 			Sample before = samples.get(i);
 			Sample after = samples.get(i + 1);
 
-			PlayerState state = before.toState();
+			before.applyTo(state);
 			sim.tick(state, after.input());
 
 			double dx = state.x - after.x();

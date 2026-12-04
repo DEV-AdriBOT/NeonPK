@@ -4,6 +4,7 @@ import neon.dev.neonpk.client.Chat;
 import neon.dev.neonpk.client.Session;
 import neon.dev.neonpk.client.Storage;
 import neon.dev.neonpk.client.train.PracticeJob;
+import neon.dev.neonpk.core.config.Completions;
 import neon.dev.neonpk.core.config.Flags;
 import neon.dev.neonpk.core.plan.Plan;
 import neon.dev.neonpk.core.route.Route;
@@ -32,6 +33,11 @@ public final class Commands {
 	/** Whether this chat line is a command for us. */
 	public static boolean handles(String message) {
 		return message.startsWith(PREFIX);
+	}
+
+	/** Tab-completions for the word the caret is in; the logic itself lives in core. */
+	public static List<String> completionsFor(String text, int cursor) {
+		return Completions.forInput(text, cursor, Storage.listRoutes());
 	}
 
 	/**
