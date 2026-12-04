@@ -159,3 +159,53 @@ Hecho con las fuentes de `./gradlew genSources`
 Nada de lo anterior sustituye a `%pk verify`. Las correcciones están validadas
 contra el **código fuente** de 26.2 y contra los tests, no contra el juego en
 marcha. La desviación real sigue sin medirse.
+
+---
+
+## 4. Los mundos convertidos no cargaban en 26.2
+
+**Síntoma:** *«Errors in the currently selected data pack(s) prevented the world
+from loading»* al abrir cualquiera de los dos mundos.
+
+**Causa real**, sacada del log (`run/logs/latest.log`), no deducida:
+
+```
+Unable to read or access the world gen settings file! Falling back to the
+default settings with a random world seed.
+  .../NeonPK-13-18-10/data/minecraft/world_gen_settings.dat
+...
+Caused by: java.lang.IllegalStateException: Overworld settings missing
+  at WorldDimensions.<init>(WorldDimensions.java:47)
+```
+
+En 26.2 los ajustes de generación **ya no están en `level.dat`**: viven en
+`data/minecraft/world_gen_settings.dat` como *saved data*
+(`LevelStorageSource.writeSavedData`). El conversor que hizo estos mundos a
+partir de las `.litematic` escribió el `level.dat` con la forma de 1.21.x
+—`Data.WorldGenSettings` dentro— pero le estampó `DataVersion 4903`, que es
+justo el `SharedConstants.WORLD_VERSION` de 26.2.
+
+Esa combinación es la trampa: Minecraft ve una versión ya actual, **no ejecuta
+el datafixer** (`LevelDatToSavedDataFileFix`) que habría movido el tag al
+fichero nuevo, no encuentra el fichero, cae al fallback
+`new WorldDimensions(datapackDimensions)` con el registro de dimensiones vacío,
+y el constructor lanza «Overworld settings missing». El mensaje de datapack que
+ve el usuario es solo cómo se presenta ese fallo en la GUI.
+
+**Solución:** `tools/fix_world_gen_settings.py`. Mueve el tag al fichero que
+26.2 espera, renombrando `generate_features` → `generate_structures` igual que
+hace `LevelDatToSavedDataPreparationFix`, y lo quita del `level.dat` para que
+haya una sola fuente de verdad. Deja `level.dat.neonpk-backup` al lado.
+
+```sh
+python3 tools/fix_world_gen_settings.py run/saves/<mundo>
+```
+
+El lector/escritor NBT de `tools/nbtio.py` conserva los tipos, y el round trip
+sobre un `level.dat` real se comprobó byte a byte idéntico antes de tocar nada.
+La herramienta se niega (sin escribir) si el mundo ya está arreglado.
+
+Nota: las dos `.litematic` originales son capturas **nativas de 26.2**
+(`MinecraftDataVersion: 4903`, autor «AUTISM Client»), 79×66×79 y ~60.000
+bloques cada una. El "1.21.11" que aparece en `Version.Name` de los mundos lo
+puso el conversor, no el juego.
