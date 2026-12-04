@@ -109,9 +109,26 @@ cuatro discrepancias reales, todas corregidas y fijadas con tests. Detalle compl
 4. **Sneak en escalera.** `handleOnClimbable` anula la caída al agacharse; los mapas tienen
    **21 escaleras**, así que no era académico.
 
-`%pk verify` cierra el círculo dentro del juego: graba tus propios movimientos y los reproduce
-en el simulador. **Nada de lo anterior sustituye a esa medida**: las correcciones están
-validadas contra el código fuente y contra los tests, no contra el juego en marcha.
+#### Medido dentro del juego: desviación cero
+
+`%pk verify` cierra el círculo: graba tus propios movimientos y los reproduce en el simulador.
+Resultado sobre 199 ticks de juego real (andar, correr, saltar, diagonales y girando el ratón),
+**MC 26.2 nativo**:
+
+```
+replayed 199 ticks: worst drift 0.000000 blocks (vertical 0.000000)
+single-tick error: mean 0.000000, worst 0.000000 blocks
+every individual tick matches; the simulator matches the game
+```
+
+Cero exacto, no «cerca de cero». Y de extremo a extremo, con el bot conduciendo: dos recorridos
+planificados y ejecutados (4 y 2 checkpoints) terminados con `worst drift 0.000 blocks`.
+
+Llegar ahí costó encontrar cuatro errores de física **y dos de la propia herramienta de medida**
+(el desfase de `noJumpDelay` y el emparejamiento del yaw). Merece la pena saberlo: durante tres
+pruebas el simulador *parecía* tener un error horizontal de ~0.002 bloques por tick, y no lo
+tenía — el medidor rotaba cada movimiento un tick de ratón. La pista que lo delató fue que el
+error vertical era **siempre exactamente 0.000000**, y el yaw no puede afectar al eje vertical.
 
 ### Práctica y biblioteca de maniobras
 

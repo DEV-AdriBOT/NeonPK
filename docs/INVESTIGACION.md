@@ -209,3 +209,53 @@ Nota: las dos `.litematic` originales son capturas **nativas de 26.2**
 (`MinecraftDataVersion: 4903`, autor «AUTISM Client»), 79×66×79 y ~60.000
 bloques cada una. El "1.21.11" que aparece en `Version.Name` de los mundos lo
 puso el conversor, no el juego.
+
+---
+
+## 5. Resultado de `%pk verify`: desviación cero
+
+Medido en MC 26.2 nativo, 199 ticks de juego real con ratón:
+
+```
+replayed 199 ticks: worst drift 0.000000 blocks (vertical 0.000000)
+single-tick error: mean 0.000000, worst 0.000000 blocks
+every individual tick matches; the simulator matches the game
+```
+
+Y con el bot conduciendo, dos recorridos completos (4 y 2 checkpoints) con
+`worst drift 0.000 blocks`.
+
+### Los dos errores del medidor, que no eran de la física
+
+Importa distinguirlos, porque durante tres pruebas apuntaron a un fallo
+inexistente de ~0.002 bloques/tick:
+
+1. **`noJumpDelay` reiniciado.** La comprobación de un tick reconstruía el
+   estado desde la grabación, pero `noJumpDelay`, `sprintTriggerTime` y las
+   teclas del tick anterior no son legibles del jugador. Arrancar con
+   `noJumpDelay = 0` dejaba al simulador volver a saltar durante el cooldown de
+   10 ticks del juego, aplicando aceleración de suelo donde el juego aplica la
+   de aire. La aritmética cuadraba exacta: `(0.13 − 0.026) × 0.98 = 0.1019`
+   frente a los `0.1005` observados.
+
+2. **Yaw emparejado con el tick equivocado.** Teclas y yaw se muestrean en
+   momentos distintos del frame:
+   - `ClientInput.tick()` corre **dentro** del tick del jugador → las teclas de
+     un tick solo se ven al inicio del **siguiente**.
+   - `MouseHandler.handleAccumulatedMovement()` se llama desde
+     `Minecraft.runTick` (línea 1237), en la sección de render **después** del
+     bucle de ticks → el yaw de un tick sigue puesto al inicio de **ese mismo**
+     tick.
+
+   Tomar ambos de la misma muestra rotaba cada movimiento un tick de ratón.
+
+La pista que lo resolvió: el error vertical era **siempre exactamente
+0.000000**, en las tres grabaciones. El yaw no puede afectar al eje vertical, y
+un salto espurio habría dado 0.42 de error vertical. Eso descartaba a la vez la
+gravedad, el salto, la caída y la hipótesis del sprint — y solo dejaba en pie
+algo puramente direccional.
+
+**Lección, para el resto del proyecto:** cuando el instrumento y el objeto
+medido comparten supuestos, un fallo del instrumento se lee como un fallo del
+objeto. Las tres hipótesis que formulé sobre la física (aceleración aérea,
+estado de sprint, colisión/step-up) eran todas falsas.
