@@ -79,10 +79,26 @@ public final class Verifier {
 	}
 
 	/** One tick where the simulator and the game disagreed, with enough context to fix it. */
+	/**
+	 * One tick where the simulator and the game disagreed.
+	 *
+	 * @param before the state the tick started from
+	 * @param applied the input that drove the tick. This is the <i>next</i> sample's input,
+	 *                not {@code before}'s: a sample records the keys that produced the
+	 *                position it was taken at, so the keys driving the step from
+	 *                {@code before} to the next position are the next sample's. Printing
+	 *                {@code before}'s keys here showed every jump one tick too early.
+	 */
 	private record Divergence(int tick, double error, double velocityError, String blockBelow,
-	                          Sample before, double dx, double dy, double dz,
+	                          Sample before, Sample applied, double dx, double dy, double dz,
 	                          boolean horizontalCollision, boolean verticalCollision,
-	                          boolean steppedUp) implements Comparable<Divergence> {
+	                          boolean steppedUp, boolean simSprinting, boolean gameSprinting)
+		implements Comparable<Divergence> {
+
+		/** The one piece of state that silently changes a jump's reach by 0.2 blocks. */
+		boolean sprintDisagrees() {
+			return simSprinting != gameSprinting;
+		}
 
 		@Override
 		public int compareTo(Divergence other) {
@@ -280,7 +296,8 @@ public final class Verifier {
 			// separates "the collision resolution is wrong" from "the free movement is wrong".
 			boolean steppedUp = state.y > before.y() + 1.0E-9 && before.onGround();
 			worst.add(new Divergence(i + 1, error, velocityError, blockBelow(grid, before), before,
-				dx, dy, dz, state.horizontalCollision, state.verticalCollision, steppedUp));
+				after, dx, dy, dz, state.horizontalCollision, state.verticalCollision, steppedUp,
+				state.sprinting, after.sprinting()));
 		}
 
 		if (counted == 0) {
@@ -311,16 +328,20 @@ public final class Verifier {
 				d.blockBelow(),
 				s.onGround() ? "ground" : "air",
 				s.sprinting() ? " sprinting" : "",
-				s.horizontalSpeed(), s.keys(),
+				s.horizontalSpeed(), d.applied().keys(),
 				d.horizontalCollision() ? ", hit a wall" : "",
-				d.verticalCollision() ? ", hit floor/ceiling" : "",
-				d.steppedUp() ? ", STEPPED UP" : ""));
+				d.steppedUp() ? ", stepped up" : "",
+				d.sprintDisagrees()
+					? String.format(", SPRINT DISAGREES sim=%s game=%s",
+						d.simSprinting(), d.gameSprinting())
+					: ""));
 		}
 
 		// Name the pattern rather than leaving six numbers on screen.
 		int vertical = 0;
 		int stepped = 0;
 		int collided = 0;
+		int sprintMismatch = 0;
 		int bad = 0;
 		for (Divergence d : worst) {
 			if (d.error() < 1.0E-4) {
@@ -333,15 +354,19 @@ public final class Verifier {
 			if (d.steppedUp()) {
 				stepped++;
 			}
-			if (d.horizontalCollision() || d.verticalCollision()) {
+			if (d.horizontalCollision()) {
 				collided++;
 			}
+			if (d.sprintDisagrees()) {
+				sprintMismatch++;
+			}
 		}
-		Chat.info(String.format("%d ticks disagree: %d mostly vertical, %d stepped up, %d touching geometry",
-			bad, vertical, stepped, collided));
-		if (bad > 0 && collided == bad) {
-			Chat.line("every one involves touching a block, so free movement is fine "
-				+ "and the bug is in collision or step-up");
+		Chat.info(String.format("%d ticks disagree: %d vertical, %d stepped up, %d hit a wall, %d sprint mismatch",
+			bad, vertical, stepped, collided, sprintMismatch));
+		if (sprintMismatch > 0) {
+			Chat.line("sprint state is what decides the 0.2 jump boost, so that is the bug");
+		} else if (bad > 0 && collided == bad) {
+			Chat.line("every one involves hitting a wall, so the bug is in collision resolution");
 		}
 	}
 
