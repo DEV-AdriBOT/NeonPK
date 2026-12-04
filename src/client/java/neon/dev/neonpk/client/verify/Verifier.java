@@ -65,7 +65,9 @@ public final class Verifier {
 
 	/** One tick where the simulator and the game disagreed, with enough context to fix it. */
 	private record Divergence(int tick, double error, double velocityError, String blockBelow,
-	                          Sample before) implements Comparable<Divergence> {
+	                          Sample before, double dx, double dy, double dz,
+	                          boolean horizontalCollision, boolean verticalCollision,
+	                          boolean steppedUp) implements Comparable<Divergence> {
 
 		@Override
 		public int compareTo(Divergence other) {
@@ -255,7 +257,11 @@ public final class Verifier {
 
 			total += error;
 			counted++;
-			worst.add(new Divergence(i + 1, error, velocityError, blockBelow(grid, before), before));
+			// A step-up is the one move that raises the player without a jump, so flagging it
+			// separates "the collision resolution is wrong" from "the free movement is wrong".
+			boolean steppedUp = state.y > before.y() + 1.0E-9 && before.onGround();
+			worst.add(new Divergence(i + 1, error, velocityError, blockBelow(grid, before), before,
+				dx, dy, dz, state.horizontalCollision, state.verticalCollision, steppedUp));
 		}
 
 		if (counted == 0) {
@@ -280,11 +286,43 @@ public final class Verifier {
 			}
 			shown++;
 			Sample s = d.before();
-			Chat.line(String.format("tick %d: off by %.5f (v %.5f) on %s, %s%s, speed %.4f, keys %s",
-				d.tick(), d.error(), d.velocityError(), d.blockBelow(),
+			Chat.line(String.format("tick %d: off %.5f = x%+.5f y%+.5f z%+.5f  (v %.5f)",
+				d.tick(), d.error(), d.dx(), d.dy(), d.dz(), d.velocityError()));
+			Chat.line(String.format("    on %s, %s%s, speed %.4f, keys %s%s%s%s",
+				d.blockBelow(),
 				s.onGround() ? "ground" : "air",
 				s.sprinting() ? " sprinting" : "",
-				s.horizontalSpeed(), s.keys()));
+				s.horizontalSpeed(), s.keys(),
+				d.horizontalCollision() ? ", hit a wall" : "",
+				d.verticalCollision() ? ", hit floor/ceiling" : "",
+				d.steppedUp() ? ", STEPPED UP" : ""));
+		}
+
+		// Name the pattern rather than leaving six numbers on screen.
+		int vertical = 0;
+		int stepped = 0;
+		int collided = 0;
+		int bad = 0;
+		for (Divergence d : worst) {
+			if (d.error() < 1.0E-4) {
+				continue;
+			}
+			bad++;
+			if (Math.abs(d.dy()) > Math.hypot(d.dx(), d.dz())) {
+				vertical++;
+			}
+			if (d.steppedUp()) {
+				stepped++;
+			}
+			if (d.horizontalCollision() || d.verticalCollision()) {
+				collided++;
+			}
+		}
+		Chat.info(String.format("%d ticks disagree: %d mostly vertical, %d stepped up, %d touching geometry",
+			bad, vertical, stepped, collided));
+		if (bad > 0 && collided == bad) {
+			Chat.line("every one involves touching a block, so free movement is fine "
+				+ "and the bug is in collision or step-up");
 		}
 	}
 
