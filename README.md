@@ -173,9 +173,9 @@ Los fallos se distinguen **a propósito**, porque se arreglan en sitios distinto
 | *the game disagreed with the simulation by X blocks* | La física o la ejecución están mal. **Repetir el intento no lo arregla**, solo lo localiza |
 | *fell past the course floor* / *died* | El plan era malo; los mapas sobre el vacío hacen esto fiable de detectar |
 
-Si falla a mitad, practica ese tramo aislado — pero **un tramo que funciona empezando parado no
-demuestra nada**, así que eso nunca cuenta como verificación: solo se registran maniobras tras
-completar el recorrido entero con el momentum real de llegada.
+Si falla a mitad, el siguiente intento vuelve a empezar en la salida. Un tramo que funciona
+empezando parado no demuestra que funcione con el impulso del recorrido: solo se registran
+maniobras tras completar el recorrido entero.
 
 ## Limitaciones conocidas
 

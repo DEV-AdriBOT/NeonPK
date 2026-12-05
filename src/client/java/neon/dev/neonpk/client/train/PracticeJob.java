@@ -56,8 +56,6 @@ public final class PracticeJob {
 	private static final int CANDIDATE_QUEUE = 8;
 	/** Ticks to let the teleport settle before the attempt starts. */
 	private static final int SETTLE_TICKS = 6;
-	/** Attempts at one leg before the whole route is tried again. */
-	private static final int SEGMENT_ATTEMPTS = 6;
 
 	private enum Stage {
 		/** Waiting for a worker to produce a plan. */
@@ -103,7 +101,8 @@ public final class PracticeJob {
 	/** Ticks between progress lines while nothing else is happening. */
 	private static final int HEARTBEAT_TICKS = 100;
 	private int sinceHeartbeat;
-	private int searchesFailed;
+	private final java.util.concurrent.atomic.AtomicInteger searchesFailed =
+		new java.util.concurrent.atomic.AtomicInteger();
 
 	private Stage stage = Stage.SEARCHING;
 	private int settleTicks;
@@ -112,19 +111,13 @@ public final class PracticeJob {
 
 	private int attempts;
 	private int successes;
-	private String lastFailure = "none yet";
+	private volatile String lastFailure = "none yet";
 	private int bestTicks = Integer.MAX_VALUE;
 	private double bestMargin;
 	private double worstDriftSeen;
 	private int newManeuvers;
 
-	/** Which leg keeps failing, so practice can drill it before trying the whole route. */
-	private int focusLeg = -1;
-	private int focusAttempts;
-
-	/** A plan plus the search settings that produced it, so a success can be reproduced. */
-	private record Candidate(Plan plan, Flags flags, List<Checkpoint> legs, boolean fullRoute,
-	                         PlayerState from) {
+	private record Candidate(Plan plan) {
 	}
 
 	private PracticeJob(BlockGrid grid, PlayerState start, List<Checkpoint> checkpoints,
@@ -290,55 +283,22 @@ public final class PracticeJob {
 	}
 
 	private Candidate searchOne(int variant) {
-		Flags flags = baseFlags.copy();
-
-		// Spread the variants over objective and aggressiveness. Reliability first, per the
-		// balanced default, but a fast plan is worth trying once a safe one has landed.
-		switch (variant % 4) {
-			case 0 -> flags.objective = Flags.Objective.BALANCED;
-			case 1 -> flags.objective = Flags.Objective.SAFE;
-			case 2 -> flags.objective = Flags.Objective.SPEED;
-			default -> {
-				flags.objective = Flags.Objective.BALANCED;
-				flags.allowSneak = !flags.allowSneak;
-			}
-		}
-		flags.searchWeight = 1.2 + 0.2 * (variant % 5);
-
-		// A leg that keeps failing gets drilled on its own, but a segment that works from a
-		// standstill proves nothing, so this never counts as verification.
-		boolean fullRoute = focusLeg < 0 || focusAttempts >= SEGMENT_ATTEMPTS;
-		List<Checkpoint> legs;
-		PlayerState from;
-		if (fullRoute) {
-			legs = checkpoints;
-			from = start.copy();
-		} else {
-			legs = checkpoints.subList(focusLeg, checkpoints.size());
-			from = atCheckpoint(checkpoints.get(Math.max(0, focusLeg - 1)));
-		}
-
+		List<Flags> variants = neon.dev.neonpk.core.plan.Variants.of(baseFlags);
+		Flags flags = variants.get(Math.floorMod(variant, variants.size()));
+		// Every queued plan must start at the actual course start. Resetting at an
+		// intermediate checkpoint loses arrival momentum and cannot verify the route.
 		Planner planner = new Planner(new PlayerSim(grid), flags, new GeometricGuide(), library);
-		Plan plan = planner.plan(from, legs);
+		Plan plan = planner.plan(start, checkpoints);
 		if (!plan.ok()) {
 			lastFailure = plan.stats().message();
 			// Only the first few, then the heartbeat carries the news: four threads failing
 			// in a loop would otherwise bury the chat.
-			if (searchesFailed++ < 3) {
+			if (searchesFailed.getAndIncrement() < 3) {
 				messages.add("no route yet - " + lastFailure);
 			}
 			return null;
 		}
-		messages.add(String.format("found a candidate: %d ticks (%.1fs) over %d checkpoints, %s",
-			plan.ticks(), plan.seconds(), legs.size(),
-			flags.objective.name().toLowerCase()));
-		return new Candidate(plan, flags, List.copyOf(legs), fullRoute, from);
-	}
-
-	/** A standing state on a checkpoint, for drilling a later leg. */
-	private PlayerState atCheckpoint(Checkpoint checkpoint) {
-		return PlayerState.at(checkpoint.blockX() + 0.5, checkpoint.surfaceY(),
-			checkpoint.blockZ() + 0.5, start.yaw);
+		return new Candidate(plan);
 	}
 
 	// ---------------------------------------------------------------- the tick
@@ -371,7 +331,7 @@ public final class PracticeJob {
 				Candidate candidate = ready.poll();
 				if (candidate != null) {
 					current = candidate;
-					resetPlayer(candidate.from());
+					resetPlayer(start);
 					stage = Stage.RESETTING;
 					settleTicks = SETTLE_TICKS;
 				}
@@ -379,9 +339,8 @@ public final class PracticeJob {
 			case RESETTING -> {
 				if (--settleTicks <= 0) {
 					attempts++;
-					Chat.info(String.format("attempt %d: running %.1fs over %d checkpoints%s",
-						attempts, current.plan().seconds(), current.legs().size(),
-						current.fullRoute() ? "" : " (drilling leg " + (focusLeg + 1) + ")"));
+					Chat.info(String.format("attempt %d: running %.1fs over %d checkpoints",
+						attempts, current.plan().seconds(), checkpoints.size()));
 					executor = new Executor(current.plan(), player);
 					stage = Stage.ATTEMPTING;
 				}
@@ -401,9 +360,10 @@ public final class PracticeJob {
 		switch (stage) {
 			case SEARCHING -> {
 				if (attempts == 0 && successes == 0) {
+					int failures = searchesFailed.get();
 					Chat.overlay(String.format("NeonPK TRAIN: still searching %d checkpoints (%d failed searches)",
-						checkpoints.size(), searchesFailed));
-					if (searchesFailed > 0 && searchesFailed % 8 == 0) {
+						checkpoints.size(), failures));
+					if (failures > 0 && failures % 8 == 0) {
 						Chat.warn("practice is not finding a route for the whole course. "
 							+ "Last reason: " + lastFailure);
 						Chat.line("a long course often needs more budget: "
@@ -441,7 +401,7 @@ public final class PracticeJob {
 	}
 
 	private boolean reachedGoal(LocalPlayer player) {
-		Checkpoint goal = current.legs().get(current.legs().size() - 1);
+		Checkpoint goal = checkpoints.getLast();
 		return goal.isReachedBy(player.getX(), player.getY(), player.getZ(), player.onGround());
 	}
 
@@ -462,23 +422,19 @@ public final class PracticeJob {
 					"the game disagreed with the simulation by %.3f blocks at checkpoint %d "
 						+ "- that is a physics or executor bug, not a search problem", drift, reached + 1);
 				Chat.error("NeonPK: " + lastFailure);
-				noteLegFailure(reached);
 			}
 			case FELL -> {
 				lastFailure = "fell past the course floor after checkpoint " + reached;
 				Chat.warn("attempt " + attempts + ": " + lastFailure);
-				noteLegFailure(reached);
 			}
 			case DIED -> {
 				lastFailure = "died after checkpoint " + reached;
 				Chat.warn("attempt " + attempts + ": " + lastFailure);
-				noteLegFailure(reached);
 			}
 			case RAN_SHORT -> {
 				lastFailure = "the plan ran out " + describeShortfall(reached)
 					+ " - the move catalogue or the search is short of something";
 				Chat.warn("attempt " + attempts + ": " + lastFailure);
-				noteLegFailure(reached);
 			}
 		}
 
@@ -487,44 +443,13 @@ public final class PracticeJob {
 	}
 
 	private String describeShortfall(int reached) {
-		return reached >= current.legs().size()
+		return reached >= checkpoints.size()
 			? "on the goal block without standing on it"
-			: "at checkpoint " + (reached + 1) + " of " + current.legs().size();
-	}
-
-	/** Drills the leg that failed, unless it has already had its turn. */
-	private void noteLegFailure(int reachedInCandidate) {
-		int absolute = current.fullRoute()
-			? reachedInCandidate
-			: focusLeg + reachedInCandidate;
-		if (focusLeg == absolute) {
-			focusAttempts++;
-			if (focusAttempts >= SEGMENT_ATTEMPTS) {
-				// Back to the whole route: a leg that works from a standstill has not been
-				// shown to work with the momentum the run actually arrives with.
-				focusLeg = -1;
-				focusAttempts = 0;
-			}
-		} else {
-			focusLeg = absolute;
-			focusAttempts = 1;
-		}
+			: "at checkpoint " + (reached + 1) + " of " + checkpoints.size();
 	}
 
 	private void onSuccess(Plan plan, double drift) {
-		if (!current.fullRoute()) {
-			// A segment landed. That is progress but not proof, so go back to the full route
-			// and only record manoeuvres once the real arrival momentum is in play.
-			Chat.info(String.format("leg %d landed on its own (drift %.4f); "
-				+ "now re-running the whole route to confirm it with real momentum", focusLeg + 1, drift));
-			focusLeg = -1;
-			focusAttempts = 0;
-			return;
-		}
-
 		successes++;
-		focusLeg = -1;
-		focusAttempts = 0;
 
 		boolean improved = plan.ticks() < bestTicks;
 		if (improved) {
@@ -563,7 +488,7 @@ public final class PracticeJob {
 			boolean airborne = !state.onGround;
 
 			if (airborne && launch < 0) {
-				launch = Math.max(0, i - 1);
+				launch = i;
 			} else if (!airborne && launch >= 0) {
 				// Landed: everything from the launch tick to here is one manoeuvre.
 				double margin = landingMargin(state);
@@ -578,7 +503,9 @@ public final class PracticeJob {
 
 	private void offer(Plan plan, List<PlayerState> states, int launchTick, int landTick,
 	                   double margin, double drift) {
-		PlayerState launch = states.get(launchTick);
+		// states[i] is after inputs[i]. Record from immediately before the first
+		// airborne tick, without replaying the input that led to that entry state.
+		PlayerState launch = launchTick == 0 ? start : states.get(launchTick - 1);
 		PlayerState land = states.get(landTick);
 
 		Maneuver.Entry entry = Maneuver.Entry.of(launch, land.x, land.y, land.z);
