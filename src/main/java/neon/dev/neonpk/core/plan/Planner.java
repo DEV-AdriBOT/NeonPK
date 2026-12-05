@@ -398,6 +398,10 @@ public final class Planner {
 
 			boolean climbing = onClimbable(node.state);
 			for (Primitive primitive : primitives) {
+				if (checkpoint.mustLand() && primitive.kind() == Primitive.Kind.JUMP
+					&& (primitive.keys() & Primitive.JUMP_KEY) != 0) {
+					continue;
+				}
 				if (primitive.kind() == Primitive.Kind.CLIMB && !climbing) {
 					continue;
 				}

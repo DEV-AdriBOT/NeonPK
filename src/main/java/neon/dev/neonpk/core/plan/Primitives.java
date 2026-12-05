@@ -25,6 +25,17 @@ public final class Primitives {
 	public static List<Primitive> forFlags(Flags flags) {
 		List<Primitive> out = new ArrayList<>();
 
+		// Hold jump across the transfer so entering a ladder can boost immediately,
+		// before a descending player slips out of its bottom on the next tick.
+		for (float offset : new float[] {0, -15, 15}) {
+			byte grab = (byte) (Primitive.FORWARD | Primitive.JUMP_KEY);
+			add(out, "jump-grab", grab, grab, offset, 0, Kind.JUMP, true);
+			if (flags.allowSprint) {
+				byte sprintGrab = (byte) (grab | Primitive.SPRINT);
+				add(out, "sprintjump-grab", sprintGrab, sprintGrab, offset, 0, Kind.JUMP, true);
+			}
+		}
+
 		// ---- jumps first: the search tries them in order, and jumps are what makes progress
 		float[] jumpOffsets = flags.objective == Flags.Objective.SPEED
 			? new float[] { 0, -15, 15, -30, 30, -45, 45 }

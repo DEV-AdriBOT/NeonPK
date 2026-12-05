@@ -94,6 +94,24 @@ class AirControlTest {
 			"holding sneak on a ladder must hold the player in place");
 	}
 
+	@Test
+	void ladderBoostUsesPositionAfterMovement() {
+		PlayerSim sim = new PlayerSim(TestWorlds.ladderColumn(8));
+		PlayerState entering = PlayerState.at(-0.02, TestWorlds.STAND_Y + 2, 0.5, 0F);
+		entering.onGround = false;
+		entering.vx = 0.08;
+		sim.tick(entering, TestWorlds.jumpOnly());
+		assertTrue(entering.x >= 0);
+		assertTrue(entering.vy > 0, "holding jump boosts on the tick the player enters the ladder");
+
+		PlayerState leaving = PlayerState.at(0.02, TestWorlds.STAND_Y + 2, 0.5, 0F);
+		leaving.onGround = false;
+		leaving.vx = -0.08;
+		sim.tick(leaving, TestWorlds.jumpOnly());
+		assertTrue(leaving.x < 0);
+		assertTrue(leaving.vy < 0, "holding jump does not boost after leaving the ladder");
+	}
+
 	/** Horizontal distance covered from the launch tick until landing, at a steady run-up. */
 	private static double airborneReach(boolean sprint) {
 		PlayerSim sim = new PlayerSim(TestWorlds.gapOf(0));

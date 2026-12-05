@@ -97,7 +97,11 @@ public final class Executor {
 		worstDrift = Math.max(worstDrift, drift);
 		if (drift > DRIFT_LIMIT) {
 			status = Status.DESYNCED;
-			message = String.format("drifted %.2f blocks off the plan at tick %d", drift, tick);
+			PlayerState expected = plan.stateAt(tick - 1);
+			message = String.format("drifted %.2f blocks off the plan at tick %d: "
+					+ "delta xyz=(%+.3f,%+.3f,%+.3f), ground game/sim=%s/%s",
+				drift, tick, player.getX() - expected.x, player.getY() - expected.y,
+				player.getZ() - expected.z, player.onGround(), expected.onGround);
 			input.set(null);
 			return;
 		}

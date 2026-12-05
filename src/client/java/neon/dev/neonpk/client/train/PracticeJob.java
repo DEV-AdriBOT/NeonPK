@@ -55,7 +55,8 @@ public final class PracticeJob {
 	/** Bounded so a long practice session cannot grow without limit. */
 	private static final int CANDIDATE_QUEUE = 8;
 	/** Ticks to let the teleport settle before the attempt starts. */
-	private static final int SETTLE_TICKS = 6;
+	private static final int SETTLE_TICKS = 2;
+	private static final int RESET_TIMEOUT = 100;
 
 	private enum Stage {
 		/** Waiting for a worker to produce a plan. */
@@ -106,6 +107,8 @@ public final class PracticeJob {
 
 	private Stage stage = Stage.SEARCHING;
 	private int settleTicks;
+	private int resetTicks;
+	private volatile boolean resetSent;
 	private Candidate current;
 	private Executor executor;
 
@@ -331,22 +334,39 @@ public final class PracticeJob {
 				Candidate candidate = ready.poll();
 				if (candidate != null) {
 					current = candidate;
+					resetSent = false;
+					resetTicks = 0;
+					settleTicks = 0;
 					resetPlayer(start);
 					stage = Stage.RESETTING;
-					settleTicks = SETTLE_TICKS;
 				}
 			}
 			case RESETTING -> {
-				if (--settleTicks <= 0) {
+				if (++resetTicks > RESET_TIMEOUT) {
+					lastFailure = "reset did not settle on the start block; no attempt was run";
+					Chat.warn("practice: " + lastFailure);
+					current = null;
+					stage = Stage.SEARCHING;
+				} else if (!resetSent || !matchesStart(player)) {
+					settleTicks = 0;
+				} else if (++settleTicks >= SETTLE_TICKS) {
 					attempts++;
 					Chat.info(String.format("attempt %d: running %.1fs over %d checkpoints",
 						attempts, current.plan().seconds(), checkpoints.size()));
 					executor = new Executor(current.plan(), player);
 					stage = Stage.ATTEMPTING;
+					tickAttempt(player);
 				}
 			}
 			case ATTEMPTING -> tickAttempt(player);
 		}
+	}
+
+	private boolean matchesStart(LocalPlayer player) {
+		return !player.isDeadOrDying() && !player.getAbilities().mayfly
+			&& player.onGround() && !player.isSprinting()
+			&& player.position().distanceToSqr(start.x, start.y, start.z) < 0.0004
+			&& player.getDeltaMovement().horizontalDistanceSqr() < 0.000025;
 	}
 
 	/**
@@ -412,6 +432,7 @@ public final class PracticeJob {
 		}
 		double drift = executor == null ? 0.0 : executor.worstDrift();
 		int reached = executor == null ? 0 : executor.checkpointsReached();
+		String executorMessage = executor == null ? "" : executor.message();
 		executor = null;
 
 		switch (outcome) {
@@ -420,7 +441,7 @@ public final class PracticeJob {
 				// The important one. Repeating this will not fix it.
 				lastFailure = String.format(
 					"the game disagreed with the simulation by %.3f blocks at checkpoint %d "
-						+ "- that is a physics or executor bug, not a search problem", drift, reached + 1);
+						+ "(%s)", drift, reached + 1, executorMessage);
 				Chat.error("NeonPK: " + lastFailure);
 			}
 			case FELL -> {
@@ -569,6 +590,9 @@ public final class PracticeJob {
 
 		java.util.UUID uuid = minecraft.player.getUUID();
 		server.execute(() -> {
+			if (stopping) {
+				return;
+			}
 			ServerPlayer target = server.getPlayerList().getPlayer(uuid);
 			if (target == null) {
 				return;
@@ -592,6 +616,7 @@ public final class PracticeJob {
 			target.getFoodData().setFoodLevel(20);
 			target.getFoodData().setSaturation(5.0F);
 			target.setSprinting(false);
+			resetSent = true;
 		});
 	}
 

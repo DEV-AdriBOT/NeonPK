@@ -262,7 +262,10 @@ public final class PlayerSim {
 		double movementY = s.vy;
 		double movementZ = s.vz;
 
-		if ((s.horizontalCollision || jumping) && climbable) {
+		// LivingEntity.handleRelativeFrictionAndCalculateMovement checks onClimbable
+		// again after move: entering grants the boost, leaving does not.
+		if ((s.horizontalCollision || jumping)
+			&& grid.at(SimMath.floor(s.x), SimMath.floor(s.y), SimMath.floor(s.z)).isClimbable()) {
 			movementY = 0.2;
 		}
 
