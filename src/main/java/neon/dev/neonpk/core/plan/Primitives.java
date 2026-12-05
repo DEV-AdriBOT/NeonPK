@@ -122,6 +122,12 @@ public final class Primitives {
 			add(out, "coast", NONE, (byte) 0, 0, ticks, Kind.HOLD, false);
 		}
 
+		// Holding jump requests upward movement even without a wall collision.
+		for (int ticks : new int[] {4, 8, 16}) {
+			add(out, "climb-up", Primitive.JUMP_KEY, Primitive.JUMP_KEY, 0, ticks, Kind.CLIMB, false);
+			byte forwardJump = (byte) (Primitive.FORWARD | Primitive.JUMP_KEY);
+			add(out, "climb-exit", forwardJump, forwardJump, 0, ticks, Kind.CLIMB, true);
+		}
 		return List.copyOf(out);
 	}
 

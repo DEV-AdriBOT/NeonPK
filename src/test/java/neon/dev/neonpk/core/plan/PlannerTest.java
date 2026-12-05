@@ -46,6 +46,23 @@ class PlannerTest {
 	private record Course(BlockGrid grid, List<Checkpoint> checkpoints, PlayerState start) {
 	}
 
+	@Test
+	void jumpsAcrossGapAndClimbsToHigherLanding() {
+		BlockGrid.Builder grid = BlockGrid.builder(-5, 58, -5, 12, 18, 15);
+		grid.set(0, 63, 0, "stone", () -> BlockProps.STONE);
+		for (int y = 63; y <= 66; y++) {
+			grid.set(0, y, 4, "stone", () -> BlockProps.STONE);
+		}
+		BlockProps ladder = new BlockProps(new neon.dev.neonpk.core.sim.Aabb[0],
+			0.6F, 1F, 1F, 0F, BlockProps.FLAG_CLIMBABLE | BlockProps.FLAG_NO_COLLISION, "ladder");
+		for (int y = 64; y <= 66; y++) {
+			grid.set(0, y, 3, "ladder", () -> ladder);
+		}
+		Course course = new Course(grid.build(), List.of(Checkpoint.of(0, 66, 4)),
+			PlayerState.at(0.5, 64.0, 0.5, 0F));
+		assertReplayArrives(course, solve(course, fastFlags()));
+	}
+
 	private static Plan solve(Course course, Flags flags) {
 		Planner planner = new Planner(new PlayerSim(course.grid()), flags, new GeometricGuide());
 		return planner.plan(course.start(), course.checkpoints());

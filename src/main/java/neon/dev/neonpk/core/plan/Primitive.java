@@ -31,7 +31,9 @@ public record Primitive(
 		/** Hold the keys for a fixed number of ticks. */
 		HOLD,
 		/** Press jump, then hold until the player is back on the ground. */
-		JUMP
+		JUMP,
+		/** Hold climb input for a bounded segment starting on a climbable block. */
+		CLIMB
 	}
 
 	public static final byte FORWARD = 1;
