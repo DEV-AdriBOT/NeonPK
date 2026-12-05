@@ -1,5 +1,15 @@
 # Investigación previa (§11 del encargo)
 
+## Referencia TAS: Parkour Calculator
+
+[Parkour Calculator](https://github.com/Leg0shii/ParkourCalculatorMod) usa una entidad
+de Minecraft para verificar sus inputs y dispone de una búsqueda de duración de
+carrerilla. [La versión 1.12.0 de Modrinth](https://modrinth.com/mod/parkourcalculator/version/92sDh7PP)
+está publicada para Fabric 26.2, aunque su README actual prioriza 26.3. Es una
+herramienta para diseñar secuencias de inputs, no un sustituto directo del solver de
+rutas por checkpoints. NeonPK toma la idea de probar diferentes duraciones de
+carrerilla antes del salto, sin incorporar su código, su motor ni su JAR.
+
 Fecha: 2026-12-04. Todo lo de aquí está comprobado contra fuentes, no asumido.
 
 ---

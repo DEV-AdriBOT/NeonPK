@@ -592,6 +592,24 @@ public final class Planner {
 		PlayerState state = from.copy();
 		boolean jump = primitive.kind() == Primitive.Kind.JUMP;
 		int limit = jump ? MAX_AIR_TICKS : primitive.ticks();
+		for (int i = 0; i < primitive.runUpTicks(); i++) {
+			if (!state.onGround) {
+				return null;
+			}
+			float yaw = yawFor(state, primitive, target, i == 0);
+			SimInput approach = primitive.input(yaw, true).withJump(false);
+			sim.tick(state, approach);
+			if (!isAcceptable(state)) {
+				return null;
+			}
+			if (sink != null) {
+				sink.inputs().add(approach);
+				sink.states().add(state.copy());
+			}
+		}
+		if (primitive.runUpTicks() != 0 && !state.onGround) {
+			return null;
+		}
 
 		for (int i = 0; i < limit; i++) {
 			float yaw = yawFor(state, primitive, target, i == 0);

@@ -88,6 +88,19 @@ public final class Primitives {
 		add(out, "backjump", Primitive.BACKWARD,
 			(byte) (Primitive.BACKWARD | Primitive.JUMP_KEY), 0, 0, Kind.JUMP, false);
 
+		// Try takeoff timings as whole edges. A short approach can be essential on
+		// ice or a narrow platform, but separately ranked walking nodes lose that
+		// connection between approach speed and the jump it enables.
+		for (int runUp : new int[] {2, 4, 6, 8}) {
+			for (float angle : new float[] {0, -15, 15}) {
+				byte forward = flags.allowSprint
+					? (byte) (Primitive.FORWARD | Primitive.SPRINT) : Primitive.FORWARD;
+				byte launch = (byte) (forward | Primitive.JUMP_KEY);
+				out.add(new Primitive("run-up+jump", forward, launch, angle, 0, Kind.JUMP, true, runUp));
+				out.add(new Primitive("run-up+grab", launch, launch, angle, 0, Kind.JUMP, true, runUp));
+			}
+		}
+
 		// ---- ground movement
 		for (int ticks : new int[] { 1, 2, 4, 8 }) {
 			for (float offset : new float[] { 0, -30, 30, -60, 60, -90, 90 }) {

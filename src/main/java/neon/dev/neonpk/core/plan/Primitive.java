@@ -16,6 +16,7 @@ import neon.dev.neonpk.core.sim.SimInput;
  * @param ticks     how long a {@link Kind#HOLD} runs
  * @param kind      whether the move runs for a fixed time or until the player lands
  * @param trackGoal whether the yaw is recomputed toward the goal every tick
+ * @param runUpTicks how many grounded approach ticks precede the launch
  */
 public record Primitive(
 	String name,
@@ -24,8 +25,13 @@ public record Primitive(
 	float yawOffset,
 	int ticks,
 	Kind kind,
-	boolean trackGoal
+	boolean trackGoal,
+	int runUpTicks
 ) {
+	public Primitive(String name, byte keys, byte launchKeys, float yawOffset, int ticks,
+	                 Kind kind, boolean trackGoal) {
+		this(name, keys, launchKeys, yawOffset, ticks, kind, trackGoal, 0);
+	}
 
 	public enum Kind {
 		/** Hold the keys for a fixed number of ticks. */

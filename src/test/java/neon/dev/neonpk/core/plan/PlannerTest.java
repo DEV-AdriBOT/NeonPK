@@ -47,6 +47,20 @@ class PlannerTest {
 	}
 
 	@Test
+	void findsRunUpAndJumpInOneExpansion() {
+		Course pillars = pillars(1, 3, 0);
+		Course course = new Course(pillars.grid(), pillars.checkpoints(),
+			PlayerState.at(0.5, 64.0, 0.4, 0F));
+		Flags flags = fastFlags();
+		flags.nodeBudget = 1;
+		Plan plan = solve(course, flags);
+		assertReplayArrives(course, plan);
+		assertFalse(plan.inputs().getFirst().jump(), "the plan must take a run-up");
+		assertTrue(plan.inputs().stream().anyMatch(SimInput::jump));
+		assertEquals(1, plan.stats().nodesExpanded());
+	}
+
+	@Test
 	void jumpsAcrossGapAndClimbsToHigherLanding() {
 		BlockGrid.Builder grid = BlockGrid.builder(-5, 58, -5, 12, 18, 15);
 		grid.set(0, 63, 0, "stone", () -> BlockProps.STONE);
