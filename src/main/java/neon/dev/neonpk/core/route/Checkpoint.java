@@ -8,7 +8,7 @@ package neon.dev.neonpk.core.route;
  *                  has its surface lower, and assuming otherwise makes the checkpoint
  *                  quietly impossible to reach.
  * @param tolerance how close the player's centre has to get horizontally, in blocks
- * @param mustLand  whether the bot has to be standing on it, or merely pass through the area
+ * @param mustLand  whether the bot must land on the surface, or enter the marked climbable cell
  */
 public record Checkpoint(
 	int blockX,
@@ -33,6 +33,10 @@ public record Checkpoint(
 		return new Checkpoint(x, y, z, surfaceY, DEFAULT_TOLERANCE, true);
 	}
 
+	public static Checkpoint onClimbable(int x, int y, int z) {
+		return new Checkpoint(x, y, z, y + 0.5, DEFAULT_TOLERANCE, false);
+	}
+
 	/** Where the player stands when they have reached this checkpoint. */
 	public Vec3d target() {
 		return new Vec3d(blockX + 0.5, surfaceY, blockZ + 0.5);
@@ -48,10 +52,8 @@ public record Checkpoint(
 
 	/** Whether a player standing at the given position counts as having reached this. */
 	public boolean isReachedBy(double x, double y, double z, boolean onGround) {
-		if (mustLand && !onGround) {
-			return false;
-		}
-		if (Math.abs(y - surfaceY) > VERTICAL_TOLERANCE) {
+		if (mustLand ? !onGround || Math.abs(y - surfaceY) > VERTICAL_TOLERANCE
+			: Math.floor(x) != blockX || Math.floor(y) != blockY || Math.floor(z) != blockZ) {
 			return false;
 		}
 		double dx = x - (blockX + 0.5);

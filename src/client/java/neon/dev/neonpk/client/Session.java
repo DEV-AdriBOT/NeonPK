@@ -218,17 +218,19 @@ public final class Session {
 		}
 
 		BlockPos pos = hit.getBlockPos();
+		boolean climbable = minecraft.level.getBlockState(pos).is(net.minecraft.tags.BlockTags.CLIMBABLE);
 		Double surface = surfaceY(minecraft, pos);
 		if (surface == null) {
 			Chat.warn("that block has no surface to land on");
 			return true;
 		}
 
-		Checkpoint checkpoint = Checkpoint
-			.onSurface(pos.getX(), pos.getY(), pos.getZ(), surface)
+		Checkpoint checkpoint = (climbable
+			? Checkpoint.onClimbable(pos.getX(), pos.getY(), pos.getZ())
+			: Checkpoint.onSurface(pos.getX(), pos.getY(), pos.getZ(), surface))
 			.withTolerance(flags.tolerance);
 		route.add(checkpoint);
-		Chat.info("checkpoint " + route.size() + " at " + checkpoint);
+		Chat.info("checkpoint " + route.size() + " at " + checkpoint + (climbable ? " (climb)" : ""));
 		return true;
 	}
 
@@ -649,6 +651,9 @@ public final class Session {
 			return null;
 		}
 		BlockState state = minecraft.level.getBlockState(pos);
+		if (state.is(net.minecraft.tags.BlockTags.CLIMBABLE)) {
+			return pos.getY() + 0.5;
+		}
 		var shape = state.getCollisionShape(minecraft.level, pos);
 		if (shape.isEmpty()) {
 			return null;

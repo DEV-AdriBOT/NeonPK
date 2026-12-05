@@ -296,8 +296,9 @@ public final class Planner {
 	private record ManeuverChild(Node node, PlayerState state) {
 	}
 
-	private static boolean acceptableArrival(Checkpoint checkpoint, PlayerState state, PlayerState avoid) {
+	private boolean acceptableArrival(Checkpoint checkpoint, PlayerState state, PlayerState avoid) {
 		return checkpoint.isReachedBy(state.x, state.y, state.z, state.onGround)
+			&& (checkpoint.mustLand() || onClimbable(state))
 			&& (avoid == null || state.distanceSqTo(avoid.x, avoid.y, avoid.z) >= 0.0625
 				|| Math.hypot(state.vx - avoid.vx, state.vz - avoid.vz) >= 0.06
 				|| state.sprinting != avoid.sprinting);

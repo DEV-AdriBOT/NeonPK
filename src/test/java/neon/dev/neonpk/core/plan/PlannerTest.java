@@ -58,9 +58,15 @@ class PlannerTest {
 		for (int y = 64; y <= 66; y++) {
 			grid.set(0, y, 3, "ladder", () -> ladder);
 		}
-		Course course = new Course(grid.build(), List.of(Checkpoint.of(0, 66, 4)),
+		Checkpoint grab = Checkpoint.onClimbable(0, 64, 3);
+		Course course = new Course(grid.build(), List.of(grab, Checkpoint.of(0, 66, 4)),
 			PlayerState.at(0.5, 64.0, 0.5, 0F));
-		assertReplayArrives(course, solve(course, fastFlags()));
+		Plan plan = solve(course, fastFlags());
+		assertReplayArrives(course, plan);
+		PlayerState caught = plan.states().get(plan.checkpointTicks()[0] - 1);
+		assertFalse(caught.onGround);
+		assertTrue(grab.isReachedBy(caught.x, caught.y, caught.z, false));
+		assertFalse(grab.isReachedBy(caught.x, 65.0, caught.z, false));
 	}
 
 	private static Plan solve(Course course, Flags flags) {
