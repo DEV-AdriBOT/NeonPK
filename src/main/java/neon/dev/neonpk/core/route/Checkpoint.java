@@ -52,8 +52,13 @@ public record Checkpoint(
 
 	/** Whether a player standing at the given position counts as having reached this. */
 	public boolean isReachedBy(double x, double y, double z, boolean onGround) {
-		if (mustLand ? !onGround || Math.abs(y - surfaceY) > VERTICAL_TOLERANCE
+		if (mustLand
+			? !onGround || Math.abs(y - surfaceY) > VERTICAL_TOLERANCE
+				|| Math.floor(x) != blockX || Math.floor(z) != blockZ
 			: Math.floor(x) != blockX || Math.floor(y) != blockY || Math.floor(z) != blockZ) {
+			// A landing only counts on the marked block itself. A tolerance sphere
+			// that reaches past its edge turns a brush against the corner into a
+			// checkpoint, and a plan built on that arrival slides off the block.
 			return false;
 		}
 		double dx = x - (blockX + 0.5);

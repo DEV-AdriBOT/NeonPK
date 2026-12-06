@@ -122,9 +122,10 @@ public final class Planner {
 		legsDone = 0;
 
 		for (int i = 0; i < checkpoints.size(); i++) {
+			boolean finalLeg = i == checkpoints.size() - 1;
 			Leg leg = checkpoints.size() == 1
 				? planPointToPoint(state, checkpoints.get(i))
-				: planLeg(state, checkpoints.get(i));
+				: planLeg(state, checkpoints.get(i), finalLeg);
 			nodes += leg.nodes;
 
 			// A checkpoint is a region, not a single state. The first landing may
@@ -142,13 +143,13 @@ public final class Planner {
 				for (int retry = 0; retry < attempts && !cancelled
 					&& !Thread.currentThread().isInterrupted() && System.nanoTime() < retryDeadline; retry++) {
 					Leg alternate = planLeg(previousStart, previous, rejected, false,
-						flags.nodeBudget, retryDeadline);
+						flags.nodeBudget, retryDeadline, false);
 					nodes += alternate.nodes;
 					if (!alternate.reached) {
 						break;
 					}
 					Leg onward = planLeg(alternate.end, checkpoints.get(i), List.of(), false,
-						flags.nodeBudget, retryDeadline);
+						flags.nodeBudget, retryDeadline, finalLeg);
 					nodes += onward.nodes;
 					if (onward.reached) {
 						inputs.subList(previousStartTick, inputs.size()).clear();
@@ -187,17 +188,25 @@ public final class Planner {
 		// surrounded by void: a plan that ends on the arrival tick slides the player off it
 		// a moment later. Baritone guards the equivalent case with checkOvershootSafety;
 		// here there is a simulator, so the plan can simply be told how to stop.
-		String message = "ok";
-		Brake brake = brakeToStop(state, checkpoints.get(checkpoints.size() - 1));
-		if (brake != null) {
-			inputs.addAll(brake.inputs());
-			states.addAll(brake.states());
-		} else {
-			message = "ok, but the finish is reached with momentum that could not be braked "
-				+ "to a stop - expect to slide";
-		}
+		Checkpoint finish = checkpoints.get(checkpoints.size() - 1);
+		Brake brake = finish.mustLand() ? brakeToStop(state, finish)
+			: new Brake(List.of(), List.of());
 
 		long millis = (System.nanoTime() - startedAt) / 1_000_000;
+		if (brake == null) {
+			// Running this plan would print "finished" and then let the player slide
+			// off the last block. A finish that cannot be stood on is not a finish.
+			return Plan.failed(checkpoints.size() - 1, nodes, millis,
+				"reached checkpoint " + checkpoints.size() + " at " + finish
+					+ " but could not stop there without leaving the block; move the finish "
+					+ "to a wider landing or leave more room before it");
+		}
+		inputs.addAll(brake.inputs());
+		states.addAll(brake.states());
+		// The final leg already brakes before reporting success, so reaching this point
+		// with a landing finish means the plan ends standing still on the marked block.
+		String message = finish.mustLand() ? "ok, stopped on the finish" : "ok";
+
 		return new Plan(List.copyOf(inputs), checkpointTicks, List.copyOf(states),
 			new Plan.Stats(nodes, millis, checkpoints.size(), -1, message));
 	}
@@ -212,10 +221,6 @@ public final class Planner {
 	/**
 	 * Finds inputs that stop the player where they are.
 	 *
-	 * <p>Sneaking is tried first because {@code maybeBackOffFromEdge} is what actually keeps
-	 * a player on a one-block landing; plain coasting is the fallback for when sneaking is
-	 * disallowed.
-	 *
 	 * <p>A brake that merely stops eventually is not good enough: coasting at sprint speed
 	 * off a one-block pillar and halting on the next one "stops" the player somewhere the
 	 * route never asked for. So every braking tick has to stay on the finish.
@@ -227,27 +232,43 @@ public final class Planner {
 			return new Brake(List.of(), List.of());
 		}
 
-		boolean[] useSneak = flags.allowSneak ? new boolean[] { true, false } : new boolean[] { false };
-		for (boolean sneak : useSneak) {
+		// Coasting and sneaking are the natural ways to stop, but a landing that is
+		// already sliding towards the edge needs a counter-push. Try the moves from
+		// least to most intrusive, with the character heading along its motion so a
+		// backward step genuinely opposes it.
+		List<BrakeCandidate> candidates = new ArrayList<>();
+		candidates.add(new BrakeCandidate(false, false));
+		if (flags.allowSneak) {
+			candidates.add(new BrakeCandidate(false, true));
+		}
+		candidates.add(new BrakeCandidate(true, false));
+		if (flags.allowSneak) {
+			candidates.add(new BrakeCandidate(true, true));
+		}
+
+		for (BrakeCandidate candidate : candidates) {
 			List<SimInput> inputs = new ArrayList<>();
 			List<PlayerState> states = new ArrayList<>();
 			PlayerState state = from.copy();
+			float heading = motionHeading(state);
 			boolean stopped = false;
 
 			for (int i = 0; i < MAX_BRAKE_TICKS; i++) {
-				SimInput input = new SimInput(false, false, false, false, false, sneak, false,
-					state.yaw);
+				SimInput input = new SimInput(candidate.backward, false, false, false,
+					false, candidate.sneak, false, heading);
 				sim.tick(state, input);
 				inputs.add(input);
 				states.add(state.copy());
 
-				if (!isAcceptable(state)
-					|| !finish.isReachedBy(state.x, state.y, state.z, state.onGround)) {
+				// The point of the brake is not to finish on the exact centre: it is
+				// that the character stops while still on the marked landing. Leaving
+				// the ground is a fall; stopping on a neighbouring block is a miss.
+				if (!isAcceptable(state) || !state.onGround) {
 					stopped = false;
 					break;
 				}
-				if (state.onGround && state.horizontalSpeed() < 1.0E-3) {
-					stopped = true;
+				if (state.horizontalSpeed() < 1.0E-3) {
+					stopped = finish.isReachedBy(state.x, state.y, state.z, true);
 					break;
 				}
 			}
@@ -257,6 +278,17 @@ public final class Planner {
 			}
 		}
 		return null;
+	}
+
+	private record BrakeCandidate(boolean backward, boolean sneak) {
+	}
+
+	/** The yaw that points along the current horizontal velocity. */
+	private static float motionHeading(PlayerState state) {
+		if (state.horizontalSpeed() < 1.0E-4) {
+			return state.yaw;
+		}
+		return (float) Math.toDegrees(Math.atan2(-state.vx, state.vz));
 	}
 
 	/** The result of searching a single checkpoint-to-checkpoint leg. */
@@ -313,7 +345,8 @@ public final class Planner {
 	private record ManeuverChild(Node node, PlayerState state) {
 	}
 
-	private boolean acceptableArrival(Checkpoint checkpoint, PlayerState state, List<PlayerState> rejected) {
+	private boolean acceptableArrival(Checkpoint checkpoint, PlayerState state,
+	                                  List<PlayerState> rejected) {
 		if (!checkpoint.isReachedBy(state.x, state.y, state.z, state.onGround)
 			|| (!checkpoint.mustLand() && !onClimbable(state))) {
 			return false;
@@ -360,9 +393,9 @@ public final class Planner {
 		return false;
 	}
 
-	private Leg planLeg(PlayerState start, Checkpoint checkpoint) {
+	private Leg planLeg(PlayerState start, Checkpoint checkpoint, boolean finalLeg) {
 		return planLeg(start, checkpoint, List.of(), false, flags.nodeBudget,
-			System.nanoTime() + flags.timeBudgetMs * 1_000_000L);
+			System.nanoTime() + flags.timeBudgetMs * 1_000_000L, finalLeg);
 	}
 
 	private Leg planPointToPoint(PlayerState start, Checkpoint checkpoint) {
@@ -375,27 +408,40 @@ public final class Planner {
 		int walkingNodes = Math.min(256, flags.nodeBudget / 4);
 		long walkingTime = Math.min(80_000_000L, budget / 8);
 		if (!start.onGround || !checkpoint.mustLand() || walkingNodes == 0 || walkingTime == 0) {
-			return planLeg(start, checkpoint, List.of(), false, flags.nodeBudget, deadline);
+			return planLeg(start, checkpoint, List.of(), false, flags.nodeBudget, deadline, true);
 		}
-		Leg walking = planLeg(start, checkpoint, List.of(), true, walkingNodes, now + walkingTime);
+		Leg walking = planLeg(start, checkpoint, List.of(), true, walkingNodes, now + walkingTime, true);
 		if (walking.reached || cancelled || Thread.currentThread().isInterrupted()) {
 			return walking;
 		}
 		Leg full = planLeg(start, checkpoint, List.of(), false,
-			flags.nodeBudget - (int) walking.nodes, deadline);
+			flags.nodeBudget - (int) walking.nodes, deadline, true);
 		full.nodes += walking.nodes;
 		return full;
 	}
 
 	private Leg planLeg(PlayerState start, Checkpoint checkpoint, List<PlayerState> rejected,
-	                    boolean walkingOnly, int nodeBudget, long deadline) {
+	                    boolean walkingOnly, int nodeBudget, long deadline, boolean finalLeg) {
 		Leg leg = new Leg();
 		Vec3d target = checkpoint.target();
 
 		if (acceptableArrival(checkpoint, start, rejected)) {
-			leg.reached = true;
-			leg.end = start.copy();
-			return leg;
+			if (!finalLeg || !checkpoint.mustLand()) {
+				leg.reached = true;
+				leg.end = start.copy();
+				return leg;
+			}
+			Brake brake = brakeToStop(start, checkpoint);
+			if (brake != null) {
+				leg.reached = true;
+				leg.end = start.copy();
+				leg.inputs = new ArrayList<>(brake.inputs());
+				leg.states = new ArrayList<>(brake.states());
+				if (!leg.states.isEmpty()) {
+					leg.end = leg.states.get(leg.states.size() - 1);
+				}
+				return leg;
+			}
 		}
 		FloorGuide floor = walkingOnly ? FloorGuide.build(grid, start, target, deadline) : null;
 
@@ -439,10 +485,8 @@ public final class Planner {
 
 			Node node = open.poll();
 
-			if (acceptableArrival(checkpoint, node.state, rejected)) {
-				leg.reached = true;
-				leg.nodes = expanded;
-				rebuild(start, node, target, leg);
+			if (acceptableArrival(checkpoint, node.state, rejected)
+				&& acceptArrival(start, node, target, checkpoint, finalLeg, leg, expanded)) {
 				return leg;
 			}
 
@@ -469,10 +513,8 @@ public final class Planner {
 			// jump immediately instead of rediscovering it.
 			if (!walkingOnly && library != null && node.state.onGround) {
 				for (ManeuverChild child : libraryChildren(node, target)) {
-					if (acceptableArrival(checkpoint, child.state, rejected)) {
-						leg.reached = true;
-						leg.nodes = expanded;
-						rebuild(start, child.node, target, leg);
+					if (acceptableArrival(checkpoint, child.state, rejected)
+						&& acceptArrival(start, child.node, target, checkpoint, finalLeg, leg, expanded)) {
 						return leg;
 					}
 					open.add(child.node);
@@ -524,10 +566,8 @@ public final class Planner {
 				// cheaper than a real landing that costs a few ticks of fall damage — and
 				// the solution would sit in the queue until the budget ran out. The search
 				// is already weighted, so it was never promising an optimal route.
-				if (acceptableArrival(checkpoint, next, rejected)) {
-					leg.reached = true;
-					leg.nodes = expanded;
-					rebuild(start, child, target, leg);
+				if (acceptableArrival(checkpoint, next, rejected)
+					&& acceptArrival(start, child, target, checkpoint, finalLeg, leg, expanded)) {
 					return leg;
 				}
 
@@ -631,6 +671,38 @@ public final class Planner {
 		PlayerState s = node.state;
 		return String.format("%.1f %.1f %.1f%s via %s",
 			s.x, s.y, s.z, s.onGround ? "" : " airborne", node.edgeName());
+	}
+
+	/**
+	 * Turns a search node that satisfies the checkpoint into a leg. On the final
+	 * landing the brake is run right here, while the arrival is fresh: waiting for
+	 * it to surface from the priority queue lets cheaper doomed nodes starve it.
+	 */
+	private boolean acceptArrival(PlayerState start, Node goal, Vec3d target,
+	                              Checkpoint checkpoint, boolean finalLeg, Leg leg, int expanded) {
+		if (finalLeg && checkpoint.mustLand()) {
+			Brake brake = brakeToStop(goal.state, checkpoint);
+			if (brake == null) {
+				return false; // this arrival would fall off; let the search find another
+			}
+			leg.reached = true;
+			leg.nodes = expanded;
+			rebuild(start, goal, target, leg);
+			if (!brake.inputs().isEmpty()) {
+				List<SimInput> inputs = new ArrayList<>(leg.inputs);
+				inputs.addAll(brake.inputs());
+				List<PlayerState> states = new ArrayList<>(leg.states);
+				states.addAll(brake.states());
+				leg.inputs = inputs;
+				leg.states = states;
+				leg.end = states.get(states.size() - 1);
+			}
+			return true;
+		}
+		leg.reached = true;
+		leg.nodes = expanded;
+		rebuild(start, goal, target, leg);
+		return true;
 	}
 
 	/** Replays the chain of moves from the start so the plan holds real per-tick inputs. */

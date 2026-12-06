@@ -279,6 +279,13 @@ class PlannerTest {
 		assertTrue(last.isReachedBy(state.x, state.y, state.z, state.onGround),
 			() -> "replaying the plan did not arrive at " + last + ", ended at " + state);
 		assertFalse(state.hazard, "the replay walked into a hazard");
+		if (last.mustLand()) {
+			// A landing finish is only finished if the character can stay there: the plan
+			// must not hand back control while it is still sliding towards the edge.
+			assertTrue(state.horizontalSpeed() < 1.0E-3,
+				() -> "the plan ended still moving at " + state.horizontalSpeed()
+					+ " on a landing finish: " + state);
+		}
 
 		// The plan's own recorded states must match the replay, or the executor's drift
 		// detection would be comparing against fiction.

@@ -45,8 +45,7 @@ class BrakingTest {
 		Plan plan = planner.plan(PlayerState.at(0.5, 64.0, 0.5, 0f), List.of(finish));
 
 		assertTrue(plan.ok(), () -> "expected a route: " + plan.summary());
-		assertTrue(plan.stats().message().startsWith("ok")
-			&& !plan.stats().message().contains("slide"),
+		assertTrue(plan.stats().message().contains("stopped on the finish"),
 			() -> "a platform finish should brake cleanly, got: " + plan.stats().message());
 
 		PlayerState end = replay(grid, plan);
@@ -58,7 +57,7 @@ class BrakingTest {
 	}
 
 	@Test
-	@DisplayName("a finish it cannot stop on is reported rather than hidden")
+	@DisplayName("a finish it cannot stop on is refused instead of reported as done")
 	void reportsWhenItCannotStop() {
 		// Single blocks with three-block gaps: the finish is reached at a sprint on a
 		// one-wide pillar, which is exactly the case where stopping is not on offer.
@@ -71,18 +70,22 @@ class BrakingTest {
 		BlockGrid grid = builder.build();
 
 		Planner planner = new Planner(new PlayerSim(grid), flags(), new GeometricGuide());
+		Checkpoint finish = Checkpoint.of(0, 63, 12);
 		Plan plan = planner.plan(PlayerState.at(0.5, 64.0, 0.5, 0f),
-			List.of(Checkpoint.of(0, 63, 4), Checkpoint.of(0, 63, 8), Checkpoint.of(0, 63, 12)));
+			List.of(Checkpoint.of(0, 63, 4), Checkpoint.of(0, 63, 8), finish));
 
-		assertTrue(plan.ok(), () -> "expected a route: " + plan.summary());
-		// Either it found a way to stop, or it said so. What it must never do is end with
-		// momentum and claim everything is fine.
-		PlayerState end = replay(grid, plan);
-		boolean stopped = end.onGround && end.horizontalSpeed() < 1.0E-3;
-		boolean warned = plan.stats().message().contains("slide");
-		assertTrue(stopped || warned,
-			() -> "a plan ending with momentum has to admit it; message was '"
-				+ plan.stats().message() + "' and the replay ended at " + end);
+		// Either it found a way to stop, or it refused the run. What it must never do is
+		// hand back a plan that ends with momentum and call that finished.
+		if (plan.ok()) {
+			PlayerState end = replay(grid, plan);
+			assertTrue(end.onGround && end.horizontalSpeed() < 1.0E-3,
+				() -> "a successful plan must end stopped, replay ended at " + end);
+			assertTrue(finish.isReachedBy(end.x, end.y, end.z, end.onGround),
+				() -> "the plan stopped off the finish, at " + end);
+		} else {
+			assertTrue(plan.summary().contains("could not stop"),
+				() -> "a refused finish has to explain itself, got: " + plan.summary());
+		}
 	}
 
 	private static Flags flags() {
