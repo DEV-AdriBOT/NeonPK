@@ -18,8 +18,8 @@ import java.util.List;
  * @param entry     the state the player must be in for this to be worth trying
  * @param geometry  the blocks around the move, so it is not reused on different terrain
  * @param keys      the key bits to hold, one entry per tick
- * @param yawOffsets per-tick yaw relative to the bearing from launch to landing, so the same
- *                  recording works whichever way the course runs
+ * @param yawOffsets per-tick relative yaw, or original absolute yaw for a {@code :absolute}
+ *                  course recording
  * @param margin    how much spare room the landing had, in blocks; bigger is more reliable
  * @param measuredDrift the worst simulation-versus-game drift seen while verifying this, or
  *                  -1 if it has only ever been checked in simulation
@@ -114,15 +114,18 @@ public record Maneuver(
 	 */
 	public List<SimInput> replay(double bearing) {
 		List<SimInput> inputs = new ArrayList<>(keys.length);
+		boolean absolute = name.startsWith("course-route:") && name.endsWith(":absolute");
 		for (int i = 0; i < keys.length; i++) {
-			inputs.add(SimInput.fromKeyBits(keys[i], (float) (bearing + yawOffsets[i])));
+			float yaw = absolute ? yawOffsets[i] : (float) (bearing + yawOffsets[i]);
+			inputs.add(SimInput.fromKeyBits(keys[i], yaw));
 		}
 		return inputs;
 	}
 
 	/** Prefer verified, high-margin, short manoeuvres — in that order. */
 	public double quality() {
-		return (verifiedInGame() ? 100.0 : 0.0) + margin * 10.0 - ticks() * 0.1;
+		double wholeCourse = name.startsWith("course-route:") ? 2_000.0 : 0.0;
+		return wholeCourse + (verifiedInGame() ? 100.0 : 0.0) + margin * 10.0 - ticks() * 0.1;
 	}
 
 	public Maneuver withVerification(double drift, int runs, double observedMargin) {

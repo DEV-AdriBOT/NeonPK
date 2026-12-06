@@ -49,6 +49,11 @@ public final class WorldCapture {
 	 */
 	public static BlockGrid around(ClientLevel level, double playerX, double playerY, double playerZ,
 	                              List<Checkpoint> checkpoints) {
+		return around(level, playerX, playerY, playerZ, checkpoints, PADDING_HORIZONTAL);
+	}
+
+	public static BlockGrid around(ClientLevel level, double playerX, double playerY, double playerZ,
+	                              List<Checkpoint> checkpoints, int horizontalPadding) {
 		int minX = (int) Math.floor(playerX);
 		int maxX = minX;
 		int minY = (int) Math.floor(playerY);
@@ -65,13 +70,13 @@ public final class WorldCapture {
 			maxZ = Math.max(maxZ, checkpoint.blockZ());
 		}
 
-		int originX = minX - PADDING_HORIZONTAL;
-		int originZ = minZ - PADDING_HORIZONTAL;
+		int originX = minX - horizontalPadding;
+		int originZ = minZ - horizontalPadding;
 		int originY = Math.max(level.getMinY(), minY - PADDING_DOWN);
 		int topY = Math.min(level.getMaxY(), maxY + PADDING_UP);
 
-		int sizeX = maxX - minX + 1 + PADDING_HORIZONTAL * 2;
-		int sizeZ = maxZ - minZ + 1 + PADDING_HORIZONTAL * 2;
+		int sizeX = maxX - minX + 1 + horizontalPadding * 2;
+		int sizeZ = maxZ - minZ + 1 + horizontalPadding * 2;
 		int sizeY = topY - originY + 1;
 
 		long blocks = (long) sizeX * sizeY * sizeZ;

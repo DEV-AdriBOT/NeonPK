@@ -195,11 +195,14 @@ public final class Commands {
 					return;
 				}
 				Flags flags = session.flags().copy();
-				List<String> rest = flags.parse(arguments);
+				List<String> trainFlags = new ArrayList<>(arguments);
+				boolean endpoints = trainFlags.removeIf("--endpoints"::equalsIgnoreCase);
+				List<String> rest = flags.parse(trainFlags);
 				if (!rest.isEmpty()) {
 					Chat.warn("ignoring " + String.join(" ", rest));
 				}
-				session.beginTrainingMarking(flags, arguments);
+				session.beginTrainingMarking(flags,
+					endpoints ? List.of("@endpoints") : List.of());
 			}
 
 			case "verify" -> {
@@ -255,7 +258,8 @@ public final class Commands {
 		Chat.line("%pk save <name> / load <name> / routes");
 		Chat.line("%pk flags           show the current flags");
 		Chat.line("%pk set <flag> <v>  change one flag");
-		Chat.line("%pk train [flags]   freecam: mark a course, right click practises it");
+		Chat.line("%pk train [flags]   freecam: mark checkpoints, right click practises the route");
+		Chat.line("%pk train --endpoints [flags]   left click start block, right click finish block");
 		Chat.line("                    singleplayer with cheats only; runs until you stop it");
 		Chat.line("%pk train stop      stop practising and save what was verified");
 		Chat.line("%pk train report    the tightest manoeuvres found so far");

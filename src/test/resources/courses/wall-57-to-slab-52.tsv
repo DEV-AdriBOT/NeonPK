@@ -1,0 +1,27 @@
+67	-25	-108	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+71	-25	-108	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+71	-24	-108	Block{minecraft:smooth_quartz_slab}	0.6	1.0	1.0	0.0	0	1	0.0	0.0	0.0	1.0	0.5	1.0
+70	-21	-111	Block{minecraft:smooth_quartz_slab}	0.6	1.0	1.0	0.0	0	1	0.0	0.0	0.0	1.0	0.5	1.0
+64	-20	-112	Block{minecraft:deepslate_tile_wall}	0.6	1.0	1.0	0.0	0	2	0.25	0.0	0.25	0.75	1.5	0.75	0.3125	0.0	0.75	0.6875	1.5	1.0
+64	-20	-111	Block{minecraft:deepslate_tile_wall}	0.6	1.0	1.0	0.0	0	1	0.3125	0.0	0.0	0.6875	1.5	1.0
+68	-20	-111	Block{minecraft:smooth_quartz_slab}	0.6	1.0	1.0	0.0	0	1	0.0	0.0	0.0	1.0	0.5	1.0
+64	-20	-110	Block{minecraft:deepslate_tile_wall}	0.6	1.0	1.0	0.0	0	2	0.25	0.0	0.25	0.75	1.5	0.75	0.3125	0.0	0.0	0.6875	1.5	0.25
+57	-19	-111	Block{minecraft:deepslate_tile_wall}	0.6	1.0	1.0	0.0	0	1	0.25	0.0	0.25	0.75	1.5	0.75
+60	-19	-111	Block{minecraft:smooth_quartz_slab}	0.6	1.0	1.0	0.0	0	1	0.0	0.0	0.0	1.0	0.5	1.0
+51	-18	-112	Block{minecraft:ladder}	0.6	1.0	1.0	0.0	17	1	0.0	0.0	0.8125	1.0	1.0	1.0
+51	-18	-111	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+52	-18	-111	Block{minecraft:smooth_quartz_slab}	0.6	1.0	1.0	0.0	0	1	0.0	0.0	0.0	1.0	0.5	1.0
+50	-17	-111	Block{minecraft:ladder}	0.6	1.0	1.0	0.0	17	1	0.8125	0.0	0.0	1.0	1.0	1.0
+51	-17	-111	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+51	-16	-111	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+51	-16	-110	Block{minecraft:ladder}	0.6	1.0	1.0	0.0	17	1	0.0	0.0	0.0	1.0	1.0	0.1875
+51	-15	-111	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+52	-15	-111	Block{minecraft:ladder}	0.6	1.0	1.0	0.0	17	1	0.0	0.0	0.0	0.1875	1.0	1.0
+51	-14	-112	Block{minecraft:ladder}	0.6	1.0	1.0	0.0	17	1	0.0	0.0	0.8125	1.0	1.0	1.0
+51	-14	-111	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+50	-13	-111	Block{minecraft:ladder}	0.6	1.0	1.0	0.0	17	1	0.8125	0.0	0.0	1.0	1.0	1.0
+51	-13	-111	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+51	-13	-110	Block{minecraft:oak_wall_sign}	0.6	1.0	1.0	0.0	128	0
+51	-13	-109	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+51	-13	-104	Block{minecraft:smooth_quartz}	0.6	1.0	1.0	0.0	64	1	0.0	0.0	0.0	1.0	1.0	1.0
+51	-12	-104	Block{minecraft:smooth_quartz_slab}	0.6	1.0	1.0	0.0	0	1	0.0	0.0	0.0	1.0	0.5	1.0

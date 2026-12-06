@@ -101,6 +101,20 @@ public final class Primitives {
 			}
 		}
 
+		// On a wall post, sprinting throughout the approach can leave the support
+		// between two takeoff timings. Walk first, then sprint to the lip and
+		// straighten at takeoff; keep the approach and transfer in one search edge.
+		if (flags.allowSprint) {
+			for (int runUp : new int[] {5, 6, 7}) {
+				for (float angle : new float[] {0, -15, 15, -30, 30}) {
+					byte sprint = (byte) (Primitive.FORWARD | Primitive.SPRINT);
+					out.add(new Primitive("ledge-jump", sprint,
+						(byte) (sprint | Primitive.JUMP_KEY), angle, 0, Kind.JUMP, true, runUp,
+						new Primitive.AirPhase(120, sprint, 0)));
+				}
+			}
+		}
+
 		// Treat each timing as one search edge; changing keys in flight need not
 		// introduce one A* node per tick. The names describe the inputs, not a
 		// guarantee that a historical strategy works on modern physics.
@@ -180,6 +194,24 @@ public final class Primitives {
 			}
 			for (float heading : new float[] {0, 90, 180, -90}) {
 				add(out, "climb-face", boost, boost, heading, ticks, Kind.CLIMB_FACE, false);
+			}
+		}
+		// Traverse a horizontal ladder band without continually climbing out
+		// of it. Absolute headings keep the player parallel to the wall.
+		for (int ticks : new int[] {4, 8, 16, 32, 64, 96}) {
+			for (float heading : new float[] {0, 90, 180, -90}) {
+				if (flags.allowSneak) {
+					byte shimmy = (byte) (Primitive.FORWARD | Primitive.SHIFT);
+					add(out, "ladder-shimmy", shimmy, shimmy, heading, ticks, Kind.CLIMB_FACE, false);
+				}
+				if (ticks <= 32) {
+					add(out, "ladder-traverse", Primitive.FORWARD, Primitive.FORWARD,
+						heading, ticks, Kind.CLIMB_FACE, false);
+					if (flags.allowSprint) {
+						byte exit = (byte) (Primitive.FORWARD | Primitive.SPRINT | Primitive.JUMP_KEY);
+						add(out, "ladder-sprint-exit", exit, exit, heading, ticks, Kind.CLIMB_FACE, false);
+					}
+				}
 			}
 		}
 		return List.copyOf(out);

@@ -479,13 +479,37 @@ public final class PracticeJob {
 
 		int before = library.size();
 		double margin = recordManeuvers(plan, drift);
+		boolean wholeRouteSaved = false;
+		if (!plan.inputs().isEmpty() && !plan.states().isEmpty()) {
+			PlayerState landing = plan.states().getLast();
+			Maneuver.Entry entry = Maneuver.Entry.of(start, landing.x, landing.y, landing.z);
+			double bearing = entry.bearing();
+			Geometry geometry = Geometry.sample(grid, start.x, start.y, start.z, bearing,
+				Geometry.DEFAULT_RADIUS, Geometry.DEFAULT_FORWARD);
+			byte[] keys = new byte[plan.inputs().size()];
+			float[] yawOffsets = new float[plan.inputs().size()];
+			for (int i = 0; i < plan.inputs().size(); i++) {
+				var input = plan.inputs().get(i);
+				keys[i] = input.keyBits();
+				// Quantising a bearing offset can change a look-up-table entry and
+				// accumulate drift over thousands of ticks. Keep the executed angles.
+				yawOffsets[i] = input.yaw();
+			}
+			Maneuver wholeRoute = new Maneuver("course-route:" + plan.ticks() + ":absolute", entry,
+				geometry, keys, yawOffsets, margin, drift, 1);
+			Maneuver previousRoute = library.bestMatch(entry, geometry);
+			wholeRouteSaved = previousRoute == null
+				|| wholeRoute.quality() > previousRoute.quality();
+			library.offer(wholeRoute);
+		}
 		int added = library.size() - before;
 		newManeuvers += added;
 		bestMargin = Math.max(bestMargin, margin);
 
 		Chat.good(String.format(
-			"landed the whole route in %.1fs, drift %.4f blocks, %d manoeuvres recorded%s",
-			plan.seconds(), drift, added, improved ? " (new best time)" : ""));
+			"landed the whole route in %.1fs, drift %.4f blocks, %d manoeuvres recorded%s%s",
+			plan.seconds(), drift, added, wholeRouteSaved ? ", full route saved" : "",
+			improved ? " (new best time)" : ""));
 		lastFailure = "none since the last success";
 
 		// Keep going: the objective is balanced, so once it is reliable, try to shave time.

@@ -5,6 +5,7 @@ import neon.dev.neonpk.core.sim.BlockProps;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -98,6 +99,39 @@ class ManeuverLibraryTest {
 		assertEquals("one", back.name());
 		assertEquals(0.31, back.margin(), 1.0E-9);
 		assertEquals(2, back.verifiedRuns());
+	}
+
+	@Test
+	@DisplayName("an eight-minute whole-course recording survives save and reload intact")
+	void longWholeCourseRoundTrips() {
+		Geometry geometry = sampleFlat();
+		Maneuver.Entry entry = entry(10, 2, 20, 0.28, true);
+		int ticks = 9_600;
+		byte[] keys = new byte[ticks];
+		float[] yaw = new float[ticks];
+		for (int i = 0; i < ticks; i++) {
+			keys[i] = (byte) (i % 3 == 0 ? 81 : 65);
+			yaw[i] = (i % 40) - 20;
+		}
+		ManeuverLibrary original = new ManeuverLibrary();
+		original.add(maneuver("local-jump", entry(0, 0, 4, 0.28, true), geometry, 0.4, 1));
+		Maneuver whole = new Maneuver("course-route:" + ticks, entry, geometry,
+			keys, yaw, 0.15, 0.003, 1);
+		original.offer(whole);
+		assertEquals("course-route:" + ticks,
+			original.candidatesFor(geometry, 0.28, true, true).getFirst().name(),
+			"the verified whole-route replay should be offered before local moves");
+
+		ManeuverLibrary reloaded = new ManeuverLibrary();
+		var report = ManeuverLibrary.deserialize(original.serialize(), reloaded);
+		assertTrue(report.clean(), report.note());
+		assertEquals(2, report.loaded());
+		Maneuver restored = reloaded.candidatesFor(geometry, 0.28, true, true).getFirst();
+		assertEquals("course-route:" + ticks, restored.name());
+		assertEquals(ticks, restored.ticks());
+		assertArrayEquals(keys, restored.keys());
+		assertArrayEquals(yaw, restored.yawOffsets());
+		assertEquals(1, restored.verifiedRuns());
 	}
 
 	@Test

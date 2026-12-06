@@ -73,6 +73,7 @@ public final class Session {
 	private PlayerState planStart;
 	/** Checkpoints the current plan is for, so a stale plan can be recomputed. */
 	private List<Checkpoint> planCheckpoints = List.of();
+	private BlockGrid planGrid;
 	/** One automatic re-capture if the world moved under the search. */
 	private int planRestartsLeft;
 
@@ -179,7 +180,8 @@ public final class Session {
 			Chat.warn("already busy; %pk stop first");
 			return;
 		}
-		if (trainingArguments != null) {
+		boolean markedEndpoints = trainingArguments != null && trainingArguments.contains("@endpoints");
+		if (trainingArguments != null && !markedEndpoints) {
 			var player = minecraft.player;
 			if (!player.onGround() || player.getAbilities().flying || player.isPassenger()
 				|| player.getDeltaMovement().horizontalDistanceSqr() > 0.0001) {
@@ -201,7 +203,9 @@ public final class Session {
 
 		Chat.good(trainingArguments == null
 			? "RUN: freecam on. left click = checkpoint, right click = finish and run."
-			: "TRAIN: freecam on. left click = checkpoint, right click = finish and TRAIN (no execution).");
+			: trainingArguments.contains("@endpoints")
+				? "TRAIN endpoints: left click the start block, right click the finish block."
+				: "TRAIN: freecam on. left click = checkpoint, right click = finish and TRAIN (no execution).");
 		Chat.line("%pk undo removes the last one, %pk stop cancels");
 		warnAboutSettings(minecraft);
 	}
@@ -218,6 +222,23 @@ public final class Session {
 		}
 		Checkpoint checkpoint = aimedCheckpoint();
 		if (checkpoint != null) {
+			if (trainingArguments != null && trainingArguments.contains("@endpoints")) {
+				if (trainingStart != null) {
+					Chat.warn("endpoint training uses one left click for the start; right click the finish next");
+					return true;
+				}
+				LocalPlayer player = Minecraft.getInstance().player;
+				if (player == null) {
+					Chat.error("lost the player while selecting the start portal");
+					return true;
+				}
+				trainingStart = PlayerState.at(checkpoint.blockX() + 0.5, checkpoint.surfaceY(),
+					checkpoint.blockZ() + 0.5, player.getYRot());
+				// Endpoint practice resets and settles on the selected block before replay.
+				trainingStart.vy = -PlayerSim.GRAVITY * PlayerSim.AIR_DRAG_VERTICAL;
+				Chat.good("training start at " + checkpoint + "; now right click the finish block");
+				return true;
+			}
 			route.add(checkpoint);
 			Chat.info("checkpoint " + route.size() + " at " + checkpoint
 				+ (checkpoint.mustLand() ? "" : " (climb)"));
@@ -251,6 +272,11 @@ public final class Session {
 	public boolean onFinishClick() {
 		if (phase != Phase.MARKING) {
 			return false;
+		}
+		if (trainingArguments != null && trainingArguments.contains("@endpoints")
+			&& trainingStart == null) {
+			Chat.warn("left click the start portal before right clicking the finish portal");
+			return true;
 		}
 		Checkpoint finish = aimedCheckpoint();
 		if (finish == null) {
@@ -295,7 +321,10 @@ public final class Session {
 
 		BlockGrid grid;
 		try {
-			grid = WorldCapture.around(minecraft.level, start.x, start.y, start.z, checkpoints);
+			// A route selected by just its endpoints can bend away from the straight line.
+			grid = checkpoints.size() == 1
+				? WorldCapture.around(minecraft.level, start.x, start.y, start.z, checkpoints, 32)
+				: WorldCapture.around(minecraft.level, start.x, start.y, start.z, checkpoints);
 		} catch (WorldCapture.TooBigException e) {
 			Chat.error(e.getMessage());
 			return;
@@ -374,8 +403,12 @@ public final class Session {
 
 		BlockGrid grid;
 		try {
-			grid = WorldCapture.around(minecraft.level,
-				player.getX(), player.getY(), player.getZ(), checkpoints);
+			// Only the finish marked: the route can bend far from the straight line.
+			grid = checkpoints.size() == 1
+				? WorldCapture.around(minecraft.level, player.getX(), player.getY(), player.getZ(),
+					checkpoints, 32)
+				: WorldCapture.around(minecraft.level,
+					player.getX(), player.getY(), player.getZ(), checkpoints);
 		} catch (WorldCapture.TooBigException e) {
 			Chat.error(e.getMessage());
 			phase = Phase.IDLE;
@@ -391,6 +424,7 @@ public final class Session {
 		start.sprinting = player.isSprinting();
 		planStart = start.copy();
 		planCheckpoints = List.copyOf(checkpoints);
+		planGrid = grid;
 
 		Flags runFlags = flags.copy();
 		List<Checkpoint> legs = List.copyOf(checkpoints);
@@ -531,7 +565,9 @@ public final class Session {
 			phase = Phase.IDLE;
 			return;
 		}
-		executor = new Executor(ready, minecraft.player);
+		executor = planGrid == null || planCheckpoints.isEmpty()
+			? new Executor(ready, minecraft.player)
+			: new Executor(ready, minecraft.player, new PlayerSim(planGrid), planCheckpoints.getLast());
 		phase = Phase.RUNNING;
 	}
 
