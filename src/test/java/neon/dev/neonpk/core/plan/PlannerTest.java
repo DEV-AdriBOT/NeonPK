@@ -260,8 +260,10 @@ class PlannerTest {
 	private static Flags fastFlags() {
 		Flags flags = new Flags();
 		flags.useLibrary = false;
-		// Keep the suite quick: every course here is solved in a handful of nodes.
-		flags.timeBudgetMs = 3000;
+		// Bound the search by nodes, not wall-clock time, so a loaded CI runner gets the
+		// same answer as a fast desktop. The time limit is only a safety net.
+		flags.nodeBudget = 20_000;
+		flags.timeBudgetMs = 120_000;
 		return flags;
 	}
 
