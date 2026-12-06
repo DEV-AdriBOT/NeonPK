@@ -243,6 +243,31 @@ class PlayerSimTest {
 	}
 
 	@Test
+	@DisplayName("a connected wall can be stepped onto from a stair in the same block layer")
+	void stepOntoWallFromStair() {
+		var b = BlockGrid.builder(8, -23, -22, 6, 8, 5);
+		var wall = new BlockProps(new Aabb[] {
+			new Aabb(.25, 0, .25, .75, 1.5, .75),
+			new Aabb(.75, 0, .3125, 1, 1.5, .6875)
+		}, .6F, 1, 1, 0, 0, "wall");
+		var stair = new BlockProps(new Aabb[] {
+			new Aabb(0, 0, 0, 1, .5, 1),
+			new Aabb(0, .5, 0, .5, 1, 1)
+		}, .6F, 1, 1, 0, 0, "stair");
+		b.set(9, -21, -20, "wall", () -> wall);
+		b.set(10, -21, -20, "stair", () -> stair);
+		var p = PlayerState.at(10.333, -20, -19.5, 90);
+		p.onGround = false;
+		p.sprinting = true;
+		p.prevForwardImpulse = true;
+		p.vx = -.3245;
+		p.vy = -.0784;
+		new PlayerSim(b.build()).tick(p, SimInput.of(true, false, true, -90));
+		assertEquals(-19.5, p.y, TIGHT, "wall top extends 0.5 blocks into the step-up search");
+		assertTrue(p.x < 10.1 && p.onGround, "should move past the base of the wall: " + p);
+	}
+
+	@Test
 	@DisplayName("lava is reported as a hazard rather than walked into")
 	void lavaIsAHazard() {
 		BlockProps lava = new BlockProps(new Aabb[0], 0.6F, 1.0F, 1.0F, 0.0F,

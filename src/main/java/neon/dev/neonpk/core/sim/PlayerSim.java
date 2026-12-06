@@ -477,7 +477,9 @@ public final class PlayerSim {
 
 		int x0 = SimMath.floor(region.minX());
 		int x1 = SimMath.floor(region.maxX());
-		int y0 = SimMath.floor(region.minY());
+		// Walls and fences can stick out of a block below the feet. Their top
+		// is still a step-up candidate, just as it is in the collision sweep.
+		int y0 = SimMath.floor(region.minY()) - 1;
 		int y1 = SimMath.floor(region.maxY());
 		int z0 = SimMath.floor(region.minZ());
 		int z1 = SimMath.floor(region.maxZ());
