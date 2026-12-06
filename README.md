@@ -202,6 +202,13 @@ maniobras tras completar el recorrido entero.
   slow falling, auto-jump, vuelo creativo): `Preflight` las **detecta y se niega a planificar**,
   en lugar de producir un plan inválido en silencio. La única condición que sí resuelve es la
   falta de sprint (comida ≤ 6): replanifica sin correr y lo dice.
+- **Otros mods que cambian el movimiento** (clientes de utilidades/cheats) rompen la ejecución
+  aunque NeonPK no tenga ningún fallo: si su módulo de sprint ignora las colisiones o su módulo
+  de parkour añade saltos, el jugador real ya no sigue la física vanilla que el simulador
+  modela y el plan se desincroniza a los pocos ticks. Desactiva esos módulos mientras corre
+  NeonPK. Ejemplos vistos en pruebas: `Sprint` con `ignore-collision` y `Parkour` de AUTISM
+  Client. Para saber exactamente qué tick difiere y sobre qué bloque, ejecuta `%pk verify 400`
+  justo antes de una pasada y mira el informe que sale en el chat.
 - El cliente arranca y los mixins se aplican limpiamente, pero **el comportamiento dentro del
   mundo no está probado**: freecam, clicks de marcado, teclas Z/C/F10, render con los `Gizmos`
   de 26.2, ejecución real del plan, modo práctica y `%pk verify` compilan y tienen la lógica
