@@ -38,3 +38,11 @@ hs_err_*.log
 replay_*.log
 *.hprof
 *.jfr
+
+# python
+__pycache__/
+*.pyc
+
+# internal agent brief (contains local paths)
+PROMPT.md
+tools/run_practice_replay.py

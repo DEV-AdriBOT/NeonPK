@@ -7,8 +7,12 @@
 	"authors": [
 		"Neon"
 	],
-	"contact": {},
-	"license": "LGPL-3.0",
+	"contact": {
+		"homepage": "https://github.com/DEV-AdriBOT/NeonPK",
+		"sources": "https://github.com/DEV-AdriBOT/NeonPK",
+		"issues": "https://github.com/DEV-AdriBOT/NeonPK/issues"
+	},
+	"license": "MIT",
 	"icon": "assets/neonpk/icon.png",
 	"environment": "*",
 	"entrypoints": {

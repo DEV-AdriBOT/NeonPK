@@ -87,8 +87,8 @@ por costes «IDK LOL».
 
 **Se usa solo como referencia conceptual**, sin copiar código, por lo que no se
 deriva obra y las obligaciones de la LGPL-3.0 no se activan más allá de la
-atribución que deja este documento. (Ambos proyectos son LGPL-3.0 de todos modos,
-así que sería compatible si en el futuro se copiara algo.)
+atribución que deja este documento. (NeonPK es MIT y Baritone LGPL-3.0: si en el futuro se
+copiara algo, esas partes tendrían que seguir bajo LGPL-3.0.)
 
 Dos ideas que sí merece la pena retener de su diseño:
 

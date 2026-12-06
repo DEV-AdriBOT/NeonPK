@@ -30,6 +30,7 @@ Teclas (rebindables en Controles):
 %pk flags                        ver las flags actuales
 %pk set <flag> <valor>           cambiar una
 %pk train [flags]                abrir freecam y marcar un circuito para practicar
+%pk train --endpoints [flags]    click izq. = salida; click der. = meta
 %pk train stop                   parar la práctica y guardar lo verificado
 %pk train report                 las maniobras con menos margen encontradas
 %pk verify [ticks]               comprobar el simulador contra el juego real
@@ -47,6 +48,29 @@ botón derecho**. El solver dedica una pasada corta a buscar un camino sin salto
 incluidos rodeos sobre suelo llano. Si no encuentra uno, prueba el catálogo de
 parkour dentro del mismo presupuesto. Las rutas con varios checkpoints siguen
 buscando con el planificador de parkour desde el principio.
+
+En un apoyo estrecho, un salto largo empezando parado puede necesitar preparación.
+Para un destino único, el solver también puede saltar a un apoyo cercano detrás,
+volver al apoyo inicial con impulso y hacer la transferencia. Todo se simula y se
+reproduce con teclas normales, sin teletransportes ni rebobinado. Estos apoyos son
+internos: no necesitas marcarlos y no aumentan el presupuesto configurado.
+En un bloque corto, la vuelta puede enlazarse con el despegue desde el borde en
+vez de frenar o girar hacia el centro. Esa transición solo se acepta si la
+simulación real de colisiones todavía indica apoyo; no se añade suelo ficticio.
+
+Las filas horizontales de escaleras de mano también se buscan como una travesía:
+salto de entrada, desplazamiento lateral y salida al destino. Sus puntos de entrada
+y salida se detectan en la captura y no cuentan como checkpoints tuyos. El catálogo
+incluye desplazamiento lateral sin salto continuo, con variantes de agachado que
+respetan `--no-sneak`; todas las colisiones con vallas se comprueban en simulación.
+Si el bloque final tiene una escalera de mano adjunta, la guía incluye ese agarre
+antes de subir al bloque, en lugar de suponer un aterrizaje directo encima.
+Para el último tramo slime → valla con head-hitter → dos bandas de escaleras →
+salto final, hay además una secuencia semilla marcada como **solo simulada**. Solo
+se ofrece desde su bloque inicial concreto, con los tres destinos esperados y si el
+replay íntegro pasa otra vez por la colisión capturada, alcanza los checkpoints y se
+frena en el final. Si algo no coincide, se descarta y sigue la búsqueda normal. No
+sustituye ni sobrescribe las maniobras entrenadas y verificadas por el jugador.
 
 ### Flags
 
@@ -167,14 +191,18 @@ sigue. Por eso una biblioteca mala hace la búsqueda más lenta, nunca incorrect
 Solo en **singleplayer con comandos**, porque en ningún otro sitio se puede devolver al jugador
 a la salida de forma honesta. Si no se cumple, se niega y explica por qué.
 
-1. Abre tu mundo, ponte quieto en el bloque de salida, sin volar.
-2. `%pk train`: la **misma freecam** que `%pk start`, en modo TRAIN. La salida se guarda antes
-   de mover la cámara.
-3. Marca checkpoints con click izquierdo; click derecho marca la meta y **empieza a practicar**.
-4. Busca candidatos en paralelo (dejando 2 núcleos al juego) y los prueba **con tu personaje**,
-   uno detrás de otro, en supervivencia y sin vuelo — un intento volando no demuestra nada.
-5. Si falla, teletransporta a la salida y prueba otra variante. No termina solo: corre hasta
-   `%pk train stop`, `%pk stop` o **F10**, y lo conseguido se conserva.
+1. Abre tu mundo singleplayer con comandos. En el modo normal, ponte quieto en la salida;
+   para marcar ambos extremos no hace falta estar físicamente en la salida.
+2. `%pk train`: practica un circuito con checkpoints intermedios. Para marcar solo la salida y
+   la meta usa `%pk train --endpoints [flags]`.
+3. En `--endpoints`, haz clic izquierdo en el bloque de salida y derecho en el bloque de meta.
+   En `capture-173657`, marca el marco del Portal del End de salida y el bloque de bedrock
+   rodeado de blackstone. Deja la nieve bajo el muro tal como está en la captura original.
+4. La búsqueda prueba variantes contigo, en supervivencia y sin vuelo. Cuando completa la ruta,
+   guarda tanto los saltos individuales como una grabación de **todo el recorrido**, incluida la
+   travesía de escaleras. El replay completo vuelve a comprobarse contra la geometría antes de usarlo.
+5. Si falla, vuelve a la salida y prueba otra variante. No termina solo: usa `%pk train stop`,
+   `%pk stop` o **F10**; cada recorrido completado se guarda inmediatamente.
 
 Los fallos se distinguen **a propósito**, porque se arreglan en sitios distintos:
 
@@ -256,6 +284,11 @@ descartó.
 ```
 
 ## Licencias
+
+NeonPK se publica bajo la **licencia MIT** (ver `LICENSE`): puedes usarlo, modificarlo y
+redistribuirlo, también en otros proyectos, siempre que conserves el aviso de copyright de
+Neon, es decir, que se atribuya al autor original.
+
 
 La freecam está adaptada de [Freecam](https://github.com/MinecraftFreecam/Freecam) de hashalite
 y MattSturgeon (**MIT**), con atribución en cada archivo afectado. Se descartó Meteor Client:
