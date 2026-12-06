@@ -128,6 +128,135 @@ class PlannerTest {
 		return planner.plan(course.start(), course.checkpoints());
 	}
 
+	@Test
+	void transfersBetweenTheFirstTwoLaddersOfTheSavedCourse() {
+		BlockGrid.Builder grid = BlockGrid.builder(130, -50, 64, 18, 19, 16);
+		BlockProps northLadder = new BlockProps(new neon.dev.neonpk.core.sim.Aabb[] {
+			new neon.dev.neonpk.core.sim.Aabb(0, 0, 13.0 / 16, 1, 1, 1)
+		}, 0.6F, 1F, 1F, 0F, BlockProps.FLAG_CLIMBABLE, "ladder[north]");
+		for (int y = -45; y <= -43; y++) {
+			grid.set(136, y, 70, "quartz", () -> BlockProps.STONE);
+		}
+		for (int y = -43; y <= -41; y++) {
+			grid.set(139, y, 72, "quartz", () -> BlockProps.STONE);
+		}
+		grid.set(136, -44, 69, "ladder[north]", () -> northLadder);
+		grid.set(139, -41, 71, "ladder[north]", () -> northLadder);
+		Checkpoint first = Checkpoint.onClimbable(136, -44, 69);
+		Checkpoint second = Checkpoint.onClimbable(139, -41, 71);
+		BlockGrid terrain = grid.build();
+		for (double vx : new double[] {0, -0.12, 0.12}) {
+			for (double vz : new double[] {0, -0.10, 0.10}) {
+				if (vx < 0 && vz < 0) {
+					continue; // outward momentum on both axes can already be unrecoverable
+				}
+				PlayerState start = PlayerState.at(136.2, -43.2, 69.15, 0);
+				start.onGround = false;
+				start.vx = vx;
+				start.vz = vz;
+				Course course = new Course(terrain, List.of(first, second), start);
+				Plan plan = solve(course, fastFlags());
+				assertTrue(plan.ok(), () -> "arrival vx=" + vx + ", vz=" + vz + ": " + plan.summary());
+				assertReplayArrives(course, plan);
+				assertTrue(plan.states().stream().anyMatch(s -> s.onGround && s.y >= -43 && s.y <= -42),
+					"the transfer must find a takeoff surface before jumping to the next ladder");
+			}
+		}
+	}
+
+	@Test
+	void approachesBothLaddersFromTheSavedCourseStartingPlatform() {
+		BlockGrid.Builder grid = BlockGrid.builder(126, -52, 65, 26, 19, 16);
+		var ladder = ladderShape(13.0 / 16, 1, "ladder[north]");
+		var backLadder = ladderShape(0, 3.0 / 16, "ladder[south]");
+		var frame = new BlockProps(new neon.dev.neonpk.core.sim.Aabb[] {
+			new neon.dev.neonpk.core.sim.Aabb(0, 0, 0, 1, 13.0 / 16, 1)
+		}, 0.6F, 1F, 1F, 0F, 0, "frame");
+		var topSlab = new BlockProps(new neon.dev.neonpk.core.sim.Aabb[] {
+			new neon.dev.neonpk.core.sim.Aabb(0, .5, 0, 1, 1, 1)
+		}, 0.6F, 1F, 1F, 0F, 0, "slab");
+		for (int x = 131; x <= 133; x++) {
+			for (int z = 71; z <= 73; z++) {
+				if (x == 132 && z == 72) {
+					grid.set(x, -45, z, "frame", () -> frame);
+				} else {
+					grid.set(x, -45, z, "quartz", () -> BlockProps.STONE);
+				}
+			}
+		}
+		for (int y = -45; y <= -43; y++) {
+			grid.set(136, y, 70, "quartz", () -> BlockProps.STONE);
+			grid.set(136, y, 74, "quartz", () -> BlockProps.STONE);
+			grid.set(139, y + 2, 72, "quartz", () -> BlockProps.STONE);
+		}
+		grid.set(136, -44, 69, "ladder[north]", () -> ladder);
+		grid.set(136, -44, 75, "ladder[south]", () -> backLadder);
+		grid.set(139, -41, 71, "ladder[north]", () -> ladder);
+		grid.set(139, -41, 73, "ladder[south]", () -> backLadder);
+		for (int z = 69; z <= 75; z++) {
+			grid.set(144, -43, z, "slab", () -> topSlab);
+			for (int x = 145; x <= 146; x++) {
+				if (z == 69 || z == 75) {
+					grid.set(x, -43, z, "slab", () -> topSlab);
+				} else {
+					grid.set(x, -43, z, "quartz", () -> BlockProps.STONE);
+				}
+			}
+		}
+		var first = Checkpoint.onClimbable(136, -44, 69);
+		var second = Checkpoint.onClimbable(139, -41, 71);
+		var finish = Checkpoint.of(144, -43, 72);
+		BlockGrid terrain = grid.build();
+		for (PlayerState start : List.of(
+			PlayerState.at(132.68431377443233, -44.1875, 72.4573391784075, -89.7024F),
+			PlayerState.at(132.5, -44.1875, 72.5, 0F),
+			PlayerState.at(133.5, -44.0, 72.5, 90F))) {
+			start.vy = -0.0784000015258789;
+			var course = new Course(terrain, List.of(first, second, finish), start);
+			Plan plan = solve(course, fastFlags());
+			assertTrue(plan.ok(), () -> "start " + start + ": " + plan.summary());
+			assertReplayArrives(course, plan);
+			for (int i = 0; i < 2; i++) {
+				PlayerState arrived = plan.stateAt(plan.checkpointTicks()[i] - 1);
+				assertTrue(course.checkpoints().get(i).isReachedBy(arrived.x, arrived.y, arrived.z, arrived.onGround));
+			}
+		}
+	}
+
+	private static BlockProps ladderShape(double minZ, double maxZ, String name) {
+		return new BlockProps(new neon.dev.neonpk.core.sim.Aabb[] {
+			new neon.dev.neonpk.core.sim.Aabb(0, 0, minZ, 1, 1, maxZ)
+		}, 0.6F, 1F, 1F, 0F, BlockProps.FLAG_CLIMBABLE, name);
+	}
+
+	@Test
+	void routesBetweenOffsetLaddersOnTheSavedCourse() {
+		BlockGrid.Builder grid = BlockGrid.builder(123, -30, 65, 17, 18, 14);
+		var north = ladderShape(13.0 / 16, 1, "ladder[north]");
+		var south = ladderShape(0, 3.0 / 16, "ladder[south]");
+		var slab = new BlockProps(new neon.dev.neonpk.core.sim.Aabb[] {
+			new neon.dev.neonpk.core.sim.Aabb(0, 0, 0, 1, .5, 1)
+		}, .6F, 1F, 1F, 0F, 0, "bottom_slab");
+		for (int[] pillar : new int[][] {
+			{137, -26, -24, 72}, {133, -25, -23, 71}, {130, -23, -21, 74}, {130, -22, -20, 69}
+		}) {
+			for (int y = pillar[1]; y <= pillar[2]; y++) {
+				grid.set(pillar[0], y, pillar[3], "quartz", () -> BlockProps.STONE);
+			}
+			grid.set(pillar[0], pillar[2] + 1, pillar[3], "bottom_slab", () -> slab);
+		}
+		grid.set(133, -24, 72, "ladder[south]", () -> south);
+		grid.set(137, -25, 73, "ladder[south]", () -> south);
+		grid.set(130, -22, 73, "ladder[north]", () -> north);
+		grid.set(130, -21, 70, "ladder[south]", () -> south);
+		PlayerState start = PlayerState.at(137.5, -24.45, 73.49, 90F);
+		start.onGround = false;
+		start.vy = 0.11760000228881836;
+		Course course = new Course(grid.build(), List.of(
+			Checkpoint.onClimbable(133, -24, 72), Checkpoint.onClimbable(130, -21, 70)), start);
+		assertReplayArrives(course, solve(course, fastFlags()));
+	}
+
 	private static Flags fastFlags() {
 		Flags flags = new Flags();
 		flags.useLibrary = false;

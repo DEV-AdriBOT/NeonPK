@@ -124,19 +124,31 @@ public final class Planner {
 		for (int i = 0; i < checkpoints.size(); i++) {
 			Leg leg = checkpoints.size() == 1
 				? planPointToPoint(state, checkpoints.get(i))
-				: planLeg(state, checkpoints.get(i), null);
+				: planLeg(state, checkpoints.get(i));
 			nodes += leg.nodes;
 
 			// A checkpoint is a region, not a single state. The first landing may
 			// carry the wrong momentum for the next jump, even on a marked route.
-			// Try one different landing on the preceding leg before giving up.
+			// Try a few different grabs on ladders: matching position alone says
+			// nothing about whether the incoming velocity lets us stay attached.
 			if (!leg.reached && i > 0 && !cancelled && !Thread.currentThread().isInterrupted()) {
 				int previousStartTick = i > 1 ? checkpointTicks[i - 2] : 0;
 				PlayerState previousStart = previousStartTick == 0 ? start : states.get(previousStartTick - 1);
-				Leg alternate = planLeg(previousStart, checkpoints.get(i - 1), state);
-				nodes += alternate.nodes;
-				if (alternate.reached) {
-					Leg onward = planLeg(alternate.end, checkpoints.get(i), null);
+				Checkpoint previous = checkpoints.get(i - 1);
+				int attempts = previous.mustLand() ? 1 : 3;
+				List<PlayerState> rejected = new ArrayList<>();
+				rejected.add(state);
+				long retryDeadline = System.nanoTime() + flags.timeBudgetMs * 2_000_000L;
+				for (int retry = 0; retry < attempts && !cancelled
+					&& !Thread.currentThread().isInterrupted() && System.nanoTime() < retryDeadline; retry++) {
+					Leg alternate = planLeg(previousStart, previous, rejected, false,
+						flags.nodeBudget, retryDeadline);
+					nodes += alternate.nodes;
+					if (!alternate.reached) {
+						break;
+					}
+					Leg onward = planLeg(alternate.end, checkpoints.get(i), List.of(), false,
+						flags.nodeBudget, retryDeadline);
 					nodes += onward.nodes;
 					if (onward.reached) {
 						inputs.subList(previousStartTick, inputs.size()).clear();
@@ -145,9 +157,12 @@ public final class Planner {
 						states.addAll(alternate.states);
 						checkpointTicks[i - 1] = inputs.size();
 						leg = onward;
-					} else {
-						leg.failure += "; a different arrival at the previous checkpoint also failed";
+						break;
 					}
+					rejected.add(alternate.end);
+				}
+				if (!leg.reached && rejected.size() > 1) {
+					leg.failure += "; " + (rejected.size() - 1) + " alternate arrivals also failed";
 				}
 			}
 
@@ -298,16 +313,55 @@ public final class Planner {
 	private record ManeuverChild(Node node, PlayerState state) {
 	}
 
-	private boolean acceptableArrival(Checkpoint checkpoint, PlayerState state, PlayerState avoid) {
-		return checkpoint.isReachedBy(state.x, state.y, state.z, state.onGround)
-			&& (checkpoint.mustLand() || onClimbable(state))
-			&& (avoid == null || state.distanceSqTo(avoid.x, avoid.y, avoid.z) >= 0.0625
-				|| Math.hypot(state.vx - avoid.vx, state.vz - avoid.vz) >= 0.06
-				|| state.sprinting != avoid.sprinting);
+	private boolean acceptableArrival(Checkpoint checkpoint, PlayerState state, List<PlayerState> rejected) {
+		if (!checkpoint.isReachedBy(state.x, state.y, state.z, state.onGround)
+			|| (!checkpoint.mustLand() && !onClimbable(state))) {
+			return false;
+		}
+		for (PlayerState avoid : rejected) {
+			if (state.distanceSqTo(avoid.x, avoid.y, avoid.z) < 0.0625
+				&& Math.hypot(state.vx - avoid.vx, state.vz - avoid.vz) < 0.06
+				&& Math.abs(state.vy - avoid.vy) < 0.06
+				&& state.sprinting == avoid.sprinting) {
+				return false;
+			}
+		}
+		return rejected.isEmpty() || checkpoint.mustLand() || canHoldLadder(state);
 	}
 
-	private Leg planLeg(PlayerState start, Checkpoint checkpoint, PlayerState avoid) {
-		return planLeg(start, checkpoint, avoid, false, flags.nodeBudget,
+	/** On retry, skip momentary brushes that slide off the sides before the next jump. */
+	private boolean canHoldLadder(PlayerState arrival) {
+		int x = SimMath.floor(arrival.x);
+		int z = SimMath.floor(arrival.z);
+		PlayerState probe = arrival.copy();
+		for (int angle = 0; angle < 360; angle += 45) {
+			probe.copyFrom(arrival);
+			SimInput hold = SimInput.fromKeyBits((byte) (Primitive.JUMP_KEY | Primitive.FORWARD), angle);
+			boolean held = true;
+			for (int tick = 0; tick < 4; tick++) {
+				sim.tick(probe, hold);
+				if (!isAcceptable(probe)) {
+					held = false;
+					break;
+				}
+				if (probe.onGround) {
+					return true;
+				}
+				if (SimMath.floor(probe.x) != x || SimMath.floor(probe.z) != z
+					|| (!onClimbable(probe) && probe.y <= arrival.y)) {
+					held = false;
+					break;
+				}
+			}
+			if (held) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private Leg planLeg(PlayerState start, Checkpoint checkpoint) {
+		return planLeg(start, checkpoint, List.of(), false, flags.nodeBudget,
 			System.nanoTime() + flags.timeBudgetMs * 1_000_000L);
 	}
 
@@ -321,24 +375,24 @@ public final class Planner {
 		int walkingNodes = Math.min(256, flags.nodeBudget / 4);
 		long walkingTime = Math.min(80_000_000L, budget / 8);
 		if (!start.onGround || !checkpoint.mustLand() || walkingNodes == 0 || walkingTime == 0) {
-			return planLeg(start, checkpoint, null, false, flags.nodeBudget, deadline);
+			return planLeg(start, checkpoint, List.of(), false, flags.nodeBudget, deadline);
 		}
-		Leg walking = planLeg(start, checkpoint, null, true, walkingNodes, now + walkingTime);
+		Leg walking = planLeg(start, checkpoint, List.of(), true, walkingNodes, now + walkingTime);
 		if (walking.reached || cancelled || Thread.currentThread().isInterrupted()) {
 			return walking;
 		}
-		Leg full = planLeg(start, checkpoint, null, false,
+		Leg full = planLeg(start, checkpoint, List.of(), false,
 			flags.nodeBudget - (int) walking.nodes, deadline);
 		full.nodes += walking.nodes;
 		return full;
 	}
 
-	private Leg planLeg(PlayerState start, Checkpoint checkpoint, PlayerState avoid,
+	private Leg planLeg(PlayerState start, Checkpoint checkpoint, List<PlayerState> rejected,
 	                    boolean walkingOnly, int nodeBudget, long deadline) {
 		Leg leg = new Leg();
 		Vec3d target = checkpoint.target();
 
-		if (acceptableArrival(checkpoint, start, avoid)) {
+		if (acceptableArrival(checkpoint, start, rejected)) {
 			leg.reached = true;
 			leg.end = start.copy();
 			return leg;
@@ -385,7 +439,7 @@ public final class Planner {
 
 			Node node = open.poll();
 
-			if (acceptableArrival(checkpoint, node.state, avoid)) {
+			if (acceptableArrival(checkpoint, node.state, rejected)) {
 				leg.reached = true;
 				leg.nodes = expanded;
 				rebuild(start, node, target, leg);
@@ -415,7 +469,7 @@ public final class Planner {
 			// jump immediately instead of rediscovering it.
 			if (!walkingOnly && library != null && node.state.onGround) {
 				for (ManeuverChild child : libraryChildren(node, target)) {
-					if (acceptableArrival(checkpoint, child.state, avoid)) {
+					if (acceptableArrival(checkpoint, child.state, rejected)) {
 						leg.reached = true;
 						leg.nodes = expanded;
 						rebuild(start, child.node, target, leg);
@@ -434,7 +488,7 @@ public final class Planner {
 					&& (primitive.keys() & Primitive.JUMP_KEY) != 0) {
 					continue;
 				}
-				if (primitive.kind() == Primitive.Kind.CLIMB && !climbing) {
+				if (primitive.kind().isClimb() && !climbing) {
 					continue;
 				}
 				// Mid-air, the only decision left is where to steer, and a move that runs
@@ -443,8 +497,8 @@ public final class Planner {
 				// of nearly identical falling states that all differ in the fourth decimal.
 				// On a ladder, expand bounded climb edges instead of jumps that would
 				// end immediately on the same ladder and become one-tick air controls.
-				if (!node.state.onGround && primitive.kind()
-					!= (climbing ? Primitive.Kind.CLIMB : Primitive.Kind.JUMP)) {
+				if (!node.state.onGround && (climbing ? !primitive.kind().isClimb()
+					: primitive.kind() != Primitive.Kind.JUMP)) {
 					continue;
 				}
 
@@ -470,7 +524,7 @@ public final class Planner {
 				// cheaper than a real landing that costs a few ticks of fall damage — and
 				// the solution would sit in the queue until the budget ran out. The search
 				// is already weighted, so it was never promising an optimal route.
-				if (acceptableArrival(checkpoint, next, avoid)) {
+				if (acceptableArrival(checkpoint, next, rejected)) {
 					leg.reached = true;
 					leg.nodes = expanded;
 					rebuild(start, child, target, leg);
@@ -629,6 +683,7 @@ public final class Planner {
 	                          boolean walkingOnly) {
 		PlayerState state = from.copy();
 		boolean jump = primitive.kind() == Primitive.Kind.JUMP;
+		boolean climb = primitive.kind().isClimb();
 		int limit = jump ? MAX_AIR_TICKS : primitive.ticks();
 		for (int i = 0; i < primitive.runUpTicks(); i++) {
 			if (!state.onGround) {
@@ -650,6 +705,7 @@ public final class Planner {
 		}
 
 		for (int i = 0; i < limit; i++) {
+			boolean wasGrounded = state.onGround;
 			float yaw = yawFor(state, primitive, target, i == 0, primitive.yawOffsetAt(i));
 			SimInput input = SimInput.fromKeyBits(primitive.keysAt(i), yaw);
 
@@ -664,6 +720,19 @@ public final class Planner {
 				return null;
 			}
 
+			if (climb && state.onGround && !wasGrounded) {
+				break; // let the next edge decide whether to jump off the ladder's lip
+			}
+			// A fixed steering window can leave the wall a few ticks before landing.
+			// Continue the same input to the next support rather than enqueueing
+			// a falling state halfway through the transfer.
+			if (climb && i + 1 == limit && !state.onGround && !onClimbable(state)) {
+				if (limit < MAX_AIR_TICKS) {
+					limit = MAX_AIR_TICKS;
+				} else {
+					return null;
+				}
+			}
 			// A ladder is a stable handoff to a climb edge, not an ordinary air node.
 			if (jump && !state.onGround && onClimbable(state)) {
 				break;
@@ -694,6 +763,9 @@ public final class Planner {
 
 	/** The yaw a move uses on a given tick. */
 	private float yawFor(PlayerState state, Primitive primitive, Vec3d target, boolean first, float offset) {
+		if (primitive.kind() == Primitive.Kind.CLIMB_FACE) {
+			return offset;
+		}
 		if (!primitive.trackGoal() && !first) {
 			return state.yaw;
 		}
@@ -718,7 +790,7 @@ public final class Planner {
 			return false;
 		}
 		// Already falling past everything: the move is over, whatever the heuristic thinks.
-		if (!state.onGround && state.vy < 0.0 && grid.nothingBelow(state.box())) {
+		if (!state.onGround && state.vy < 0.0 && grid.nothingBelow(state.box()) && !onClimbable(state)) {
 			return false;
 		}
 		// --no-sprint has to be enforced on the state, not just on the keys: releasing and

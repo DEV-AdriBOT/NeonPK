@@ -19,6 +19,7 @@ import neon.dev.neonpk.core.sim.PlayerState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -68,6 +69,12 @@ public final class Session {
 	private volatile Plan pendingPlan;
 	private volatile String planError;
 	private int retriesLeft;
+	/** The exact state every current plan was computed from. */
+	private PlayerState planStart;
+	/** Checkpoints the current plan is for, so a stale plan can be recomputed. */
+	private List<Checkpoint> planCheckpoints = List.of();
+	/** One automatic re-capture if the world moved under the search. */
+	private int planRestartsLeft;
 
 	private Session() {
 	}
@@ -320,6 +327,7 @@ public final class Session {
 		}
 		// A fresh run gets a fresh retry budget; a retry keeps counting down.
 		retriesLeft = flags.retries;
+		planRestartsLeft = 1;
 		startPlanning(List.copyOf(route.checkpoints()));
 	}
 
@@ -350,6 +358,18 @@ public final class Session {
 		}
 		flags = checked;
 
+		// A plan describes a precise starting state. If the player is walking or
+		// falling, the game will have moved on by the time the search finishes and
+		// the replay starts from somewhere else, so refuse rather than plan a run
+		// that is stale before it begins.
+		holdStill(player);
+		if (!isSteady(player)) {
+			Chat.error("stand still on the ground before planning; the search can take "
+				+ "several seconds and the start would move underneath it");
+			phase = Phase.IDLE;
+			return;
+		}
+
 		route.retolerance(flags.tolerance);
 
 		BlockGrid grid;
@@ -369,6 +389,8 @@ public final class Session {
 		start.vy = player.getDeltaMovement().y;
 		start.vz = player.getDeltaMovement().z;
 		start.sprinting = player.isSprinting();
+		planStart = start.copy();
+		planCheckpoints = List.copyOf(checkpoints);
 
 		Flags runFlags = flags.copy();
 		List<Checkpoint> legs = List.copyOf(checkpoints);
@@ -443,7 +465,62 @@ public final class Session {
 			return;
 		}
 
+		Minecraft minecraft = Minecraft.getInstance();
+		boolean stale = minecraft.player == null || planStart == null
+			|| driftedFromPlanStart(minecraft.player, planStart);
+
+		if (stale) {
+			if (planRestartsLeft > 0 && minecraft.player != null
+				&& isSteady(minecraft.player) && planCheckpoints.size() > 0) {
+				planRestartsLeft--;
+				plan = null;
+				Chat.warn("the character moved while the route was being found; "
+					+ "re-capturing the start and planning again");
+				startPlanning(planCheckpoints);
+				return;
+			}
+			Chat.error("the character moved while planning, so this route no longer starts "
+				+ "where you are; stand still and %pk run again");
+			plan = null;
+			phase = Phase.IDLE;
+			return;
+		}
+
 		startRunning(ready);
+	}
+
+	/** How much the live player differs from the state the plan was computed from. */
+	private static boolean driftedFromPlanStart(LocalPlayer player, PlayerState start) {
+		double dx = player.getX() - start.x;
+		double dy = player.getY() - start.y;
+		double dz = player.getZ() - start.z;
+		double velocityX = player.getDeltaMovement().x - start.vx;
+		double velocityZ = player.getDeltaMovement().z - start.vz;
+		return dx * dx + dy * dy + dz * dz > 0.0025
+			|| velocityX * velocityX + velocityZ * velocityZ > 0.0025
+			|| player.onGround() != start.onGround;
+	}
+
+	/** Standing still on a solid surface, the only state a long search can start from. */
+	private static boolean isSteady(LocalPlayer player) {
+		return player.onGround()
+			&& !player.getAbilities().flying
+			&& !player.isPassenger()
+			&& player.getDeltaMovement().horizontalDistanceSqr() < 0.0025;
+	}
+
+	/**
+	 * Drops movement keys for this tick. Minecraft reads the input during the player
+	 * tick, after this callback, so this is what keeps the character on the block while
+	 * a search runs instead of letting it walk off and invalidate the plan.
+	 */
+	private static void holdStill(LocalPlayer player) {
+		if (player.input != null) {
+			// KeyboardInput.tick() rebuilds moveVector from keyPresses later this
+			// tick, so clearing the keys is enough.
+			player.input.keyPresses = Input.EMPTY;
+		}
+		player.setSprinting(false);
 	}
 
 	// -------------------------------------------------------------- running
@@ -515,6 +592,12 @@ public final class Session {
 		Freecam.onClientTick(minecraft);
 
 		if (phase == Phase.PLANNING) {
+			// The start state was captured before the search began. Keeping the
+			// keyboard away from the character is what makes that state still true
+			// when the plan is ready to run.
+			if (minecraft.player != null) {
+				holdStill(minecraft.player);
+			}
 			if (planError != null) {
 				Chat.error("planning failed: " + planError);
 				planError = null;
@@ -564,6 +647,19 @@ public final class Session {
 		int reached = executor.checkpointsReached();
 		executor.release();
 		executor = null;
+
+		LocalPlayer player = Minecraft.getInstance().player;
+		// Re-planning in mid-air is what made a desync cascade: the search takes
+		// seconds, the character keeps falling through them, and the new plan is
+		// stale on its first tick. On a server nothing can rewind the character,
+		// so there is no safe place to continue from unless it has landed.
+		if (!isSteady(player)) {
+			Chat.error("run desynced (" + message + "). The character is moving or airborne, "
+				+ "so there is no stable point to re-plan from; the run is stopped. "
+				+ "On a server, use %pk set retries 0 to end here without retrying.");
+			phase = Phase.IDLE;
+			return;
+		}
 
 		if (retriesLeft <= 0) {
 			Chat.error("run desynced (" + message + ")");

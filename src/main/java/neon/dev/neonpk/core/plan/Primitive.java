@@ -60,7 +60,13 @@ public record Primitive(
 		/** Press jump, then hold until the player is back on the ground. */
 		JUMP,
 		/** Hold climb input for a bounded segment starting on a climbable block. */
-		CLIMB
+		CLIMB,
+		/** A climb with an absolute heading, for pressing squarely against a wall. */
+		CLIMB_FACE;
+
+		public boolean isClimb() {
+			return this == CLIMB || this == CLIMB_FACE;
+		}
 	}
 
 	public static final byte FORWARD = 1;

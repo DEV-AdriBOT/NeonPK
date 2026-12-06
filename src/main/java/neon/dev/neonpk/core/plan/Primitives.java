@@ -171,6 +171,17 @@ public final class Primitives {
 			byte forwardJump = (byte) (Primitive.FORWARD | Primitive.JUMP_KEY);
 			add(out, "climb-exit", forwardJump, forwardJump, 0, ticks, Kind.CLIMB, true);
 		}
+		// The shortest way to the next checkpoint may start by climbing onto
+		// the current ladder's backing block, not by steering straight for it.
+		for (int ticks : new int[] {2, 6, 12}) {
+			byte boost = (byte) (Primitive.FORWARD | Primitive.JUMP_KEY);
+			for (float angle : new float[] {0, -45, 45, -90, 90, -135, 135, 180}) {
+				add(out, "climb-line", boost, boost, angle, ticks, Kind.CLIMB, false);
+			}
+			for (float heading : new float[] {0, 90, 180, -90}) {
+				add(out, "climb-face", boost, boost, heading, ticks, Kind.CLIMB_FACE, false);
+			}
+		}
 		return List.copyOf(out);
 	}
 

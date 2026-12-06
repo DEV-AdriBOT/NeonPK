@@ -37,6 +37,11 @@ Teclas (rebindables en Controles):
 %pk help
 ```
 
+Antes de planificar hay que estar **quieto sobre un bloque**. Durante la búsqueda NeonPK
+bloquea las teclas de movimiento del personaje: si te mueves, el plan empezaría en una
+posición que ya no es la tuya. Si aun así el personaje cambia de sitio (empujón, corrección
+del servidor), el plan se descarta en vez de ejecutarse desfasado.
+
 Para ir directamente de A a B, ponte en A, usa `%pk start` y marca **solo B con el
 botón derecho**. El solver dedica una pasada corta a buscar un camino sin saltos,
 incluidos rodeos sobre suelo llano. Si no encuentra uno, prueba el catálogo de
@@ -190,7 +195,9 @@ maniobras tras completar el recorrido entero.
   y te avisa si tienes auto-jump activado, porque desincronizaría la ejecución.
 - Si tienes **menos de 7 de comida** no puedes correr y el plan no coincidirá: te avisa.
 - En **servidores** con corrección de posición o anti-cheat, la ejecución puede desincronizarse;
-  se detecta comparando contra el plan tick a tick y se re-planifica (`--retries`).
+  se detecta comparando contra el plan tick a tick. Solo se reintenta si el personaje ha
+  aterrizado y está quieto: en el aire no hay posición segura desde la que continuar y el
+  reintento nacería desfasado. Con `%pk set retries 0` se detiene en el primer desfase.
 - Mecánicas no simuladas (nadar, lava, elytra, montar, levitación, jump boost, speed, slowness,
   slow falling, auto-jump, vuelo creativo): `Preflight` las **detecta y se niega a planificar**,
   en lugar de producir un plan inválido en silencio. La única condición que sí resuelve es la
