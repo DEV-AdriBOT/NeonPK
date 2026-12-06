@@ -209,12 +209,21 @@ public final class Session {
 		if (phase != Phase.MARKING) {
 			return false;
 		}
+		Checkpoint checkpoint = aimedCheckpoint();
+		if (checkpoint != null) {
+			route.add(checkpoint);
+			Chat.info("checkpoint " + route.size() + " at " + checkpoint
+				+ (checkpoint.mustLand() ? "" : " (climb)"));
+		}
+		return true;
+	}
 
+	private Checkpoint aimedCheckpoint() {
 		Minecraft minecraft = Minecraft.getInstance();
 		BlockHitResult hit = aimedBlock(minecraft);
-		if (hit == null) {
+		if (hit == null || minecraft.level == null) {
 			Chat.warn("nothing in the crosshair to stand on");
-			return true;
+			return null;
 		}
 
 		BlockPos pos = hit.getBlockPos();
@@ -222,16 +231,13 @@ public final class Session {
 		Double surface = surfaceY(minecraft, pos);
 		if (surface == null) {
 			Chat.warn("that block has no surface to land on");
-			return true;
+			return null;
 		}
 
-		Checkpoint checkpoint = (climbable
+		return (climbable
 			? Checkpoint.onClimbable(pos.getX(), pos.getY(), pos.getZ())
 			: Checkpoint.onSurface(pos.getX(), pos.getY(), pos.getZ(), surface))
 			.withTolerance(flags.tolerance);
-		route.add(checkpoint);
-		Chat.info("checkpoint " + route.size() + " at " + checkpoint + (climbable ? " (climb)" : ""));
-		return true;
 	}
 
 	/** Right click while marking: that block is the finish, so plan and go. */
@@ -239,13 +245,15 @@ public final class Session {
 		if (phase != Phase.MARKING) {
 			return false;
 		}
-		// The block being right-clicked is the finish line, so it becomes the last checkpoint.
-		int previousSize = route.size();
-		onMarkClick();
-		if (route.size() == previousSize) {
-			Chat.warn("aim at the block to finish on");
+		Checkpoint finish = aimedCheckpoint();
+		if (finish == null) {
 			return true;
 		}
+		// Confirming a block already marked last should keep it as a single goal.
+		if (!finish.equals(route.last())) {
+			route.add(finish);
+		}
+		Chat.info("finish at " + finish + (finish.mustLand() ? "" : " (climb)"));
 
 		Freecam.disable();
 		if (trainingArguments != null) {
@@ -381,11 +389,11 @@ public final class Session {
 		phase = Phase.PLANNING;
 
 		// A long course is many seconds of search, and silence reads as a hang.
-		long worstCaseMs = (long) legs.size() * runFlags.timeBudgetMs;
-		if (worstCaseMs > 8000) {
-			Chat.info(String.format("planning %d checkpoints; this can take up to %ds "
-				+ "(%d ms budget each). F10 or C aborts.",
-				legs.size(), worstCaseMs / 1000, runFlags.timeBudgetMs));
+		long baseBudgetMs = (long) legs.size() * runFlags.timeBudgetMs * variants.size();
+		if (baseBudgetMs > 8000) {
+			Chat.info(String.format("planning %d checkpoints with up to %d search variants "
+					+ "(%d ms per checkpoint per variant; backtracking can add attempts). F10 or C aborts.",
+				legs.size(), variants.size(), runFlags.timeBudgetMs));
 		}
 
 		planThread = new Thread(() -> {
