@@ -323,7 +323,6 @@ public final class Planner {
 
 		PlayerState rootState = start.copy();
 		rootState.tick = 0;
-		rootState.damage = 0;
 		Node root = new Node(rootState, null, null, 0.0,
 			guide.estimateTicks(rootState, target) * flags.searchWeight);
 		open.add(root);
@@ -596,7 +595,7 @@ public final class Planner {
 			if (!state.onGround) {
 				return null;
 			}
-			float yaw = yawFor(state, primitive, target, i == 0);
+			float yaw = yawFor(state, primitive, target, i == 0, primitive.yawOffset());
 			SimInput approach = primitive.input(yaw, true).withJump(false);
 			sim.tick(state, approach);
 			if (!isAcceptable(state)) {
@@ -612,8 +611,8 @@ public final class Planner {
 		}
 
 		for (int i = 0; i < limit; i++) {
-			float yaw = yawFor(state, primitive, target, i == 0);
-			SimInput input = primitive.input(yaw, i == 0);
+			float yaw = yawFor(state, primitive, target, i == 0, primitive.yawOffsetAt(i));
+			SimInput input = SimInput.fromKeyBits(primitive.keysAt(i), yaw);
 
 			sim.tick(state, input);
 
@@ -655,17 +654,17 @@ public final class Planner {
 	}
 
 	/** The yaw a move uses on a given tick. */
-	private float yawFor(PlayerState state, Primitive primitive, Vec3d target, boolean first) {
+	private float yawFor(PlayerState state, Primitive primitive, Vec3d target, boolean first, float offset) {
 		if (!primitive.trackGoal() && !first) {
 			return state.yaw;
 		}
 		double dx = target.x() - state.x;
 		double dz = target.z() - state.z;
 		if (dx * dx + dz * dz < 1.0E-6) {
-			return state.yaw + primitive.yawOffset();
+			return state.yaw;
 		}
 		float toGoal = (float) Math.toDegrees(Math.atan2(-dx, dz));
-		return toGoal + primitive.yawOffset();
+		return toGoal + offset;
 	}
 
 	/** Whether a simulated state is one the flags allow the bot to be in. */

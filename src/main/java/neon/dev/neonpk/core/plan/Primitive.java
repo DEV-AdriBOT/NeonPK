@@ -17,6 +17,7 @@ import neon.dev.neonpk.core.sim.SimInput;
  * @param kind      whether the move runs for a fixed time or until the player lands
  * @param trackGoal whether the yaw is recomputed toward the goal every tick
  * @param runUpTicks how many grounded approach ticks precede the launch
+ * @param earlyAir optional input and yaw bias between launch and the normal body
  */
 public record Primitive(
 	String name,
@@ -26,11 +27,31 @@ public record Primitive(
 	int ticks,
 	Kind kind,
 	boolean trackGoal,
-	int runUpTicks
+	int runUpTicks,
+	AirPhase earlyAir
 ) {
+	public Primitive(String name, byte keys, byte launchKeys, float yawOffset, int ticks,
+	                 Kind kind, boolean trackGoal, int runUpTicks) {
+		this(name, keys, launchKeys, yawOffset, ticks, kind, trackGoal, runUpTicks, null);
+	}
+
 	public Primitive(String name, byte keys, byte launchKeys, float yawOffset, int ticks,
 	                 Kind kind, boolean trackGoal) {
 		this(name, keys, launchKeys, yawOffset, ticks, kind, trackGoal, 0);
+	}
+
+	/** Initial airborne control, after takeoff and before switching to the normal body input. */
+	public record AirPhase(int ticks, byte keys, float yawOffset) {}
+
+	public byte keysAt(int flightTick) {
+		if (flightTick == 0) {
+			return launchKeys;
+		}
+		return earlyAir != null && flightTick <= earlyAir.ticks() ? earlyAir.keys() : keys;
+	}
+
+	public float yawOffsetAt(int flightTick) {
+		return earlyAir != null && flightTick <= earlyAir.ticks() ? earlyAir.yawOffset() : yawOffset;
 	}
 
 	public enum Kind {
@@ -55,11 +76,15 @@ public record Primitive(
 	}
 
 	public boolean usesSprint() {
-		return (keys & SPRINT) != 0 || (launchKeys & SPRINT) != 0;
+		return uses(SPRINT);
 	}
 
 	public boolean usesSneak() {
-		return (keys & SHIFT) != 0 || (launchKeys & SHIFT) != 0;
+		return uses(SHIFT);
+	}
+
+	private boolean uses(byte mask) {
+		return ((keys | launchKeys | (earlyAir == null ? 0 : earlyAir.keys())) & mask) != 0;
 	}
 
 	public boolean isJump() {

@@ -10,6 +10,14 @@ herramienta para diseñar secuencias de inputs, no un sustituto directo del solv
 rutas por checkpoints. NeonPK toma la idea de probar diferentes duraciones de
 carrerilla antes del salto, sin incorporar su código, su motor ni su JAR.
 
+[Minecraft Parkour Wiki: Timings](https://www.mcpk.wiki/wiki/Timings) y
+[Parkour Nomenclature](https://www.mcpk.wiki/wiki/Parkour_Nomenclature) sirven de
+catálogo comunitario. Gran parte se centra en 1.8: son hipótesis para generar
+inputs, no datos de alcance para 26.2. NeonPK prueba ahora carrerillas de uno y
+tres ticks, salto antes de pulsar avance, arcos con giro en vuelo y frenado en
+vuelo. Las últimas dos son variantes de búsqueda, no implementaciones
+verificadas de todos los neos ni de todos los aterrizajes con hielo.
+
 Fecha: 2026-12-04. Todo lo de aquí está comprobado contra fuentes, no asumido.
 
 ---

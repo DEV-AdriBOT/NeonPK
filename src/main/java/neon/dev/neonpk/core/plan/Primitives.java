@@ -91,7 +91,7 @@ public final class Primitives {
 		// Try takeoff timings as whole edges. A short approach can be essential on
 		// ice or a narrow platform, but separately ranked walking nodes lose that
 		// connection between approach speed and the jump it enables.
-		for (int runUp : new int[] {2, 4, 6, 8}) {
+		for (int runUp : new int[] {1, 2, 3, 4, 6, 8}) {
 			for (float angle : new float[] {0, -15, 15}) {
 				byte forward = flags.allowSprint
 					? (byte) (Primitive.FORWARD | Primitive.SPRINT) : Primitive.FORWARD;
@@ -99,6 +99,25 @@ public final class Primitives {
 				out.add(new Primitive("run-up+jump", forward, launch, angle, 0, Kind.JUMP, true, runUp));
 				out.add(new Primitive("run-up+grab", launch, launch, angle, 0, Kind.JUMP, true, runUp));
 			}
+		}
+
+		// Treat each timing as one search edge; changing keys in flight need not
+		// introduce one A* node per tick. The names describe the inputs, not a
+		// guarantee that a historical strategy works on modern physics.
+		for (int delay : new int[] {0, 1, 2}) {
+			out.add(new Primitive("jump-then-forward", Primitive.FORWARD, Primitive.JUMP_KEY,
+				0, 0, Kind.JUMP, true, 0, new Primitive.AirPhase(delay, NONE, 0)));
+		}
+		byte forward = flags.allowSprint
+			? (byte) (Primitive.FORWARD | Primitive.SPRINT) : Primitive.FORWARD;
+		byte launch = (byte) (forward | Primitive.JUMP_KEY);
+		for (int turnTick : new int[] {2, 4, 6}) {
+			for (float away : new float[] {-45, 45}) {
+				out.add(new Primitive("arc-jump", forward, launch, 0, 0, Kind.JUMP, true,
+					0, new Primitive.AirPhase(turnTick, forward, away)));
+			}
+			out.add(new Primitive("jump-then-brake", Primitive.BACKWARD, launch, 0,
+				0, Kind.JUMP, true, 0, new Primitive.AirPhase(turnTick, forward, 0)));
 		}
 
 		// ---- ground movement

@@ -47,6 +47,25 @@ class PlannerTest {
 	}
 
 	@Test
+	void stagedMovesChangeInputAndYawAtTheConfiguredTick() {
+		var moves = Primitives.forFlags(fastFlags());
+		var delayed = moves.stream().filter(p -> p.name().equals("jump-then-forward")
+			&& p.earlyAir().ticks() == 2).findFirst().orElseThrow();
+		assertEquals(Primitive.JUMP_KEY, delayed.keysAt(0));
+		assertEquals(0, delayed.keysAt(1));
+		assertEquals(0, delayed.keysAt(2));
+		assertEquals(Primitive.FORWARD, delayed.keysAt(3));
+
+		var arc = moves.stream().filter(p -> p.name().equals("arc-jump")).findFirst().orElseThrow();
+		assertEquals(-45.0F, arc.yawOffsetAt(0));
+		assertEquals(-45.0F, arc.yawOffsetAt(2));
+		assertEquals(0.0F, arc.yawOffsetAt(3));
+		var brake = moves.stream().filter(p -> p.name().equals("jump-then-brake")).findFirst().orElseThrow();
+		assertTrue(SimInput.fromKeyBits(brake.keysAt(2), 0).forward());
+		assertTrue(SimInput.fromKeyBits(brake.keysAt(3), 0).backward());
+	}
+
+	@Test
 	void findsRunUpAndJumpInOneExpansion() {
 		Course pillars = pillars(1, 3, 0);
 		Course course = new Course(pillars.grid(), pillars.checkpoints(),
