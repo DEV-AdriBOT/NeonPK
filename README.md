@@ -37,6 +37,12 @@ Teclas (rebindables en Controles):
 %pk help
 ```
 
+Para ir directamente de A a B, ponte en A, usa `%pk start` y marca **solo B con el
+botón derecho**. El solver dedica una pasada corta a buscar un camino sin saltos,
+incluidos rodeos sobre suelo llano. Si no encuentra uno, prueba el catálogo de
+parkour dentro del mismo presupuesto. Las rutas con varios checkpoints siguen
+buscando con el planificador de parkour desde el principio.
+
 ### Flags
 
 | Flag | Efecto |

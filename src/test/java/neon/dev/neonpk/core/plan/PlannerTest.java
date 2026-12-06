@@ -47,6 +47,27 @@ class PlannerTest {
 	}
 
 	@Test
+	void pointToPointGoesAroundAWallWithoutJumping() {
+		BlockGrid.Builder grid = BlockGrid.builder(-8, 60, -4, 17, 10, 23);
+		for (int x = -6; x <= 6; x++) {
+			for (int z = -2; z <= 16; z++) {
+				grid.set(x, 63, z, "stone", () -> BlockProps.STONE);
+			}
+		}
+		for (int x = -1; x <= 1; x++) {
+			for (int y = 64; y <= 66; y++) {
+				grid.set(x, y, 5, "stone", () -> BlockProps.STONE);
+			}
+		}
+		Course course = new Course(grid.build(), List.of(Checkpoint.of(0, 63, 12)),
+			PlayerState.at(0.5, 64.0, 0.5, 0F));
+		Plan plan = solve(course, fastFlags());
+		assertReplayArrives(course, plan);
+		assertFalse(plan.inputs().stream().anyMatch(SimInput::jump));
+		assertTrue(plan.states().stream().allMatch(s -> s.onGround));
+	}
+
+	@Test
 	void stagedMovesChangeInputAndYawAtTheConfiguredTick() {
 		var moves = Primitives.forFlags(fastFlags());
 		var delayed = moves.stream().filter(p -> p.name().equals("jump-then-forward")

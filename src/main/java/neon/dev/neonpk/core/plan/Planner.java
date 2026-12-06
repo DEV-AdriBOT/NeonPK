@@ -122,7 +122,9 @@ public final class Planner {
 		legsDone = 0;
 
 		for (int i = 0; i < checkpoints.size(); i++) {
-			Leg leg = planLeg(state, checkpoints.get(i), null);
+			Leg leg = checkpoints.size() == 1
+				? planPointToPoint(state, checkpoints.get(i))
+				: planLeg(state, checkpoints.get(i), null);
 			nodes += leg.nodes;
 
 			// A checkpoint is a region, not a single state. The first landing may
@@ -305,6 +307,34 @@ public final class Planner {
 	}
 
 	private Leg planLeg(PlayerState start, Checkpoint checkpoint, PlayerState avoid) {
+		return planLeg(start, checkpoint, avoid, false, flags.nodeBudget,
+			System.nanoTime() + flags.timeBudgetMs * 1_000_000L);
+	}
+
+	private Leg planPointToPoint(PlayerState start, Checkpoint checkpoint) {
+		long now = System.nanoTime();
+		long budget = flags.timeBudgetMs * 1_000_000L;
+		long deadline = now + budget;
+		// Reserve almost all of the original budget for parkour if there is a gap
+		// or a climb. Keep this out of multi-leg routes, where the quickest arrival
+		// on foot could sacrifice the momentum needed by the next leg.
+		int walkingNodes = Math.min(256, flags.nodeBudget / 4);
+		long walkingTime = Math.min(80_000_000L, budget / 8);
+		if (!start.onGround || !checkpoint.mustLand() || walkingNodes == 0 || walkingTime == 0) {
+			return planLeg(start, checkpoint, null, false, flags.nodeBudget, deadline);
+		}
+		Leg walking = planLeg(start, checkpoint, null, true, walkingNodes, now + walkingTime);
+		if (walking.reached || cancelled || Thread.currentThread().isInterrupted()) {
+			return walking;
+		}
+		Leg full = planLeg(start, checkpoint, null, false,
+			flags.nodeBudget - (int) walking.nodes, deadline);
+		full.nodes += walking.nodes;
+		return full;
+	}
+
+	private Leg planLeg(PlayerState start, Checkpoint checkpoint, PlayerState avoid,
+	                    boolean walkingOnly, int nodeBudget, long deadline) {
 		Leg leg = new Leg();
 		Vec3d target = checkpoint.target();
 
@@ -313,9 +343,10 @@ public final class Planner {
 			leg.end = start.copy();
 			return leg;
 		}
+		FloorGuide floor = walkingOnly ? FloorGuide.build(grid, start, target, deadline) : null;
 
 		PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(n -> n.f));
-		LongHashSet closed = new LongHashSet(Math.min(flags.nodeBudget, 1 << 20));
+		LongHashSet closed = new LongHashSet(Math.min(nodeBudget, 1 << 20));
 
 		int originX = (int) Math.floor(start.x);
 		int originY = (int) Math.floor(start.y);
@@ -330,7 +361,6 @@ public final class Planner {
 		Node closestNode = root;
 		double closestDistance = Double.MAX_VALUE;
 		int expanded = 0;
-		long deadline = System.nanoTime() + flags.timeBudgetMs * 1_000_000L;
 
 		while (!open.isEmpty()) {
 			if (cancelled || Thread.currentThread().isInterrupted()) {
@@ -339,7 +369,7 @@ public final class Planner {
 				return leg;
 			}
 			boolean outOfTime = System.nanoTime() > deadline;
-			if (expanded >= flags.nodeBudget || outOfTime) {
+			if (expanded >= nodeBudget || outOfTime) {
 				// Say plainly that this is a budget, not a verdict: a route reported as
 				// impossible when the search merely gave up is worse than no answer.
 				leg.failure = String.format(
@@ -383,7 +413,7 @@ public final class Planner {
 			// A recording that fits is tried before the catalogue, which is the entire
 			// point of practising: on a course that has been practised the search finds the
 			// jump immediately instead of rediscovering it.
-			if (library != null && node.state.onGround) {
+			if (!walkingOnly && library != null && node.state.onGround) {
 				for (ManeuverChild child : libraryChildren(node, target)) {
 					if (acceptableArrival(checkpoint, child.state, avoid)) {
 						leg.reached = true;
@@ -397,6 +427,9 @@ public final class Planner {
 
 			boolean climbing = onClimbable(node.state);
 			for (Primitive primitive : primitives) {
+				if (walkingOnly && primitive.kind() != Primitive.Kind.HOLD) {
+					continue;
+				}
 				if (checkpoint.mustLand() && primitive.kind() == Primitive.Kind.JUMP
 					&& (primitive.keys() & Primitive.JUMP_KEY) != 0) {
 					continue;
@@ -415,7 +448,7 @@ public final class Planner {
 					continue;
 				}
 
-				PlayerState next = apply(node.state, primitive, target, null);
+				PlayerState next = apply(node.state, primitive, target, null, walkingOnly);
 				if (next == null) {
 					continue;
 				}
@@ -427,7 +460,8 @@ public final class Planner {
 					+ guide.bias(node.state, target, primitive);
 
 				double g = node.g + cost;
-				double f = g + guide.estimateTicks(next, target) * flags.searchWeight;
+				double estimate = guide.estimateTicks(next, target);
+				double f = g + (floor == null ? estimate : floor.estimate(next, estimate)) * flags.searchWeight;
 				Node child = new Node(next, node, primitive, g, f);
 
 				// Take the first route that works rather than waiting for this node to
@@ -588,6 +622,11 @@ public final class Planner {
 	 * is impossible or lands somewhere the flags forbid.
 	 */
 	private PlayerState apply(PlayerState from, Primitive primitive, Vec3d target, Sink sink) {
+		return apply(from, primitive, target, sink, false);
+	}
+
+	private PlayerState apply(PlayerState from, Primitive primitive, Vec3d target, Sink sink,
+	                          boolean walkingOnly) {
 		PlayerState state = from.copy();
 		boolean jump = primitive.kind() == Primitive.Kind.JUMP;
 		int limit = jump ? MAX_AIR_TICKS : primitive.ticks();
@@ -621,7 +660,7 @@ public final class Planner {
 				sink.states().add(state.copy());
 			}
 
-			if (!isAcceptable(state)) {
+			if (!isAcceptable(state) || (walkingOnly && !state.onGround)) {
 				return null;
 			}
 
